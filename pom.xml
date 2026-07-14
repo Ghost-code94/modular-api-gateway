@@ -73,7 +73,7 @@
         <jackson.version>2.21.1</jackson.version>
         <logback.version>1.5.32</logback.version>
         <slf4j.version>2.0.18</slf4j.version>
-        <jetbrains.annotations.version>23.0.0</jetbrains.annotations.version>
+        <jetbrains.annotations.version>26.1.0</jetbrains.annotations.version>
         <junit.version>5.13.4</junit.version>
         <coroutines.version>1.11.0</coroutines.version>
         <maven.surefire.version>3.5.4</maven.surefire.version>
