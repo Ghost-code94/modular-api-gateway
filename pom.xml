@@ -71,7 +71,7 @@
         <ktor.version>3.5.1</ktor.version>
         <ktor1.version>1.6.8</ktor1.version>
         <jackson.version>2.21.1</jackson.version>
-        <logback.version>1.5.32</logback.version>
+        <logback.version>1.5.38</logback.version>
         <slf4j.version>2.0.18</slf4j.version>
         <jetbrains.annotations.version>23.0.0</jetbrains.annotations.version>
         <junit.version>5.13.4</junit.version>
