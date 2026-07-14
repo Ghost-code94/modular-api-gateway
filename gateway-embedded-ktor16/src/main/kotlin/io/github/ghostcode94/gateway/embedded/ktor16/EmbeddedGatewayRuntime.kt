@@ -1,0 +1,166 @@
+package io.github.ghostcode94.gateway.embedded.ktor16
+
+import io.github.ghostcode94.gateway.config.AuthConfig
+import io.github.ghostcode94.gateway.config.ConfigurationException
+import io.github.ghostcode94.gateway.config.GatewayConfig
+import io.github.ghostcode94.gateway.config.GatewayConfigLoader
+import io.github.ghostcode94.gateway.config.GatewayConfigValidator
+import io.github.ghostcode94.gateway.config.ManagementConfig
+import io.github.ghostcode94.gateway.config.PluginsConfig
+import io.github.ghostcode94.gateway.config.RouteMatchConfig
+import io.github.ghostcode94.gateway.config.SecurityConfig
+import io.github.ghostcode94.gateway.core.ApiKeyAuthenticationProviderFactory
+import io.github.ghostcode94.gateway.core.EnvironmentSecretResolver
+import io.github.ghostcode94.gateway.core.GatewayComponents
+import io.github.ghostcode94.gateway.core.GatewayPluginLoader
+import io.github.ghostcode94.gateway.core.LoadedGatewayPlugins
+import io.github.ghostcode94.gateway.core.RouteTable
+import io.github.ghostcode94.gateway.spi.GatewayPluginProvider
+import io.github.ghostcode94.gateway.spi.GatewaySpi
+import io.github.ghostcode94.gateway.spi.SecretResolver
+import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicBoolean
+
+class EmbeddedGatewayRuntime private constructor(
+    internal val config: GatewayConfig,
+    internal val routeTable: RouteTable,
+    internal val components: GatewayComponents,
+    private val pluginProviders: List<GatewayPluginProvider>,
+    private val loadedPlugins: LoadedGatewayPlugins?,
+) : AutoCloseable {
+    private val closed = AtomicBoolean()
+
+    override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        components.close()
+        pluginProviders.asReversed().forEach { provider -> runCatching { provider.close() } }
+        loadedPlugins?.close()
+    }
+
+    companion object {
+        fun fromConfigFile(
+            path: Path,
+            secretResolver: SecretResolver = EnvironmentSecretResolver(),
+            parentFirstPackagePrefixes: Collection<String> = emptyList(),
+        ): EmbeddedGatewayRuntime {
+            val config = GatewayConfigLoader().load(path)
+            val loaded = GatewayPluginLoader.load(
+                config.plugins,
+                path.toAbsolutePath().parent,
+                parentFirstPackagePrefixes = parentFirstPackagePrefixes,
+            )
+            return try {
+                create(config, secretResolver, loaded.providers, loaded)
+            } catch (cause: Throwable) {
+                loaded.close()
+                throw cause
+            }
+        }
+
+        fun create(
+            config: GatewayConfig,
+            secretResolver: SecretResolver = EnvironmentSecretResolver(),
+            pluginProviders: Collection<GatewayPluginProvider> = emptyList(),
+        ): EmbeddedGatewayRuntime = create(config, secretResolver, pluginProviders, null)
+
+        private fun create(
+            config: GatewayConfig,
+            secretResolver: SecretResolver,
+            pluginProviders: Collection<GatewayPluginProvider>,
+            loadedPlugins: LoadedGatewayPlugins?,
+        ): EmbeddedGatewayRuntime {
+            val snapshot = config.snapshot()
+            val plugins = pluginProviders.toList()
+            var components: GatewayComponents? = null
+            try {
+                validatePluginProviders(plugins)
+                val factories = listOf(ApiKeyAuthenticationProviderFactory()) +
+                    plugins.flatMap { it.authenticationProviderFactories }
+                GatewayConfigValidator().validate(snapshot, factories)
+                val referencedProviderTypes = snapshot.routes
+                    .map { it.policies.auth }
+                    .filterNot { it == "anonymous" }
+                    .mapNotNull { snapshot.auth.providers[it]?.type }
+                    .toSet()
+                val activePlugins = plugins.filter { plugin ->
+                    plugin.authenticationProviderFactories.any { it.type in referencedProviderTypes }
+                }
+                activePlugins.forEach(GatewayPluginProvider::start)
+                val createdComponents = GatewayComponents.fromConfig(
+                    config = snapshot,
+                    secretResolver = secretResolver,
+                    providerFactories = factories,
+                    moduleHealthContributors = activePlugins.flatMap { it.healthContributors },
+                    resolveUpstreamRequestHeaders = false,
+                )
+                components = createdComponents
+                return EmbeddedGatewayRuntime(
+                    config = snapshot,
+                    routeTable = RouteTable(snapshot),
+                    components = createdComponents,
+                    pluginProviders = plugins,
+                    loadedPlugins = loadedPlugins,
+                )
+            } catch (cause: Throwable) {
+                components?.close()
+                plugins.asReversed().forEach { provider -> runCatching { provider.close() } }
+                throw cause
+            }
+        }
+
+        private fun validatePluginProviders(providers: List<GatewayPluginProvider>) {
+            val errors = mutableListOf<String>()
+            providers.groupingBy { it.descriptor.id }.eachCount().filterValues { it > 1 }.keys.forEach {
+                errors += "plugin id '$it' is registered more than once"
+            }
+            providers.forEach { provider ->
+                val descriptor = provider.descriptor
+                if (descriptor.spiVersion != GatewaySpi.VERSION) {
+                    errors += "plugin '${descriptor.id}' requires unsupported gateway SPI version ${descriptor.spiVersion}"
+                }
+                val types = provider.authenticationProviderFactories.map { it.type }
+                if (types.toSet() != descriptor.providerTypes) {
+                    errors += "plugin '${descriptor.id}' descriptor providerTypes do not match its factories"
+                }
+            }
+            if (errors.isNotEmpty()) throw ConfigurationException(errors.distinct())
+        }
+    }
+}
+
+private fun GatewayConfig.snapshot(): GatewayConfig = copy(
+    plugins = PluginsConfig(
+        directory = plugins.directory,
+        artifacts = plugins.artifacts.map { it.copy() }.toList(),
+    ),
+    management = ManagementConfig(
+        livePath = management.livePath,
+        readyPath = management.readyPath,
+        hosts = management.hosts.toSet(),
+    ),
+    security = SecurityConfig(
+        maxRequestBodyBytes = security.maxRequestBodyBytes,
+        maxWebSocketFrameBytes = security.maxWebSocketFrameBytes,
+        webSocketFrameQueueCapacity = security.webSocketFrameQueueCapacity,
+        responseHeaders = security.responseHeaders.toMap(),
+        maxWebSocketConnectionMillis = security.maxWebSocketConnectionMillis,
+    ),
+    auth = AuthConfig(
+        providers = auth.providers.mapValues { (_, provider) ->
+            provider.copy(options = provider.options.toMap())
+        }.toMap(),
+    ),
+    routes = routes.map { route ->
+        route.copy(
+            match = RouteMatchConfig(
+                hosts = route.match.hosts.toSet(),
+                pathPrefix = route.match.pathPrefix,
+                methods = route.match.methods.toSet(),
+            ),
+            upstream = route.upstream.copy(
+                websocketOrigins = route.upstream.websocketOrigins.toSet(),
+                requestHeaders = route.upstream.requestHeaders.toMap(),
+            ),
+        )
+    }.toList(),
+)

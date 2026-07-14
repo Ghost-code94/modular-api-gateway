@@ -1,0 +1,248 @@
+# Embedded session-backed template. Replace the all-zero digest before startup.
+# This file is loaded by example-api when EMBEDDED_GATEWAY_ENABLED=true.
+version: 1
+
+service:
+  name: example-embedded-edge
+  environment: production
+
+plugins:
+  directory: /app/plugins
+  artifacts:
+    - id: dual-session-auth
+      file: dual-session-gateway-plugin-0.2.0-plugin.jar
+      sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+      sourceUrl: https://artifacts.example.test/example/dual-session-gateway-plugin-0.2.0-plugin.jar
+
+server:
+  host: 0.0.0.0
+  port: 8080
+  externalScheme: https
+
+management:
+  livePath: /live
+  readyPath: /ready
+  hosts: [localhost, 127.0.0.1, example-api]
+
+security:
+  maxWebSocketFrameBytes: 1048576
+  webSocketFrameQueueCapacity: 8
+  maxWebSocketConnectionMillis: 300000
+
+auth:
+  providers:
+    browser-session:
+      type: dual-session
+      options:
+        host: session-manager.flycast
+        port: "80"
+        tls: "false"
+        deadlineMillis: "1500"
+        maxAttempts: "3"
+        jwtSecretRef: env://JWT_SECRET
+        namespace: example
+        tenantId: default
+        expectedIssuer: example-api
+        cookieName: auth_session_cookie
+        csrfCookieName: csrf_token
+        csrfHeaderName: X-CSRF-Token
+        csrfEnabled: "true"
+
+routes:
+  - id: public-api-login
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /api/login
+      methods: [POST]
+    upstream:
+      url: http://127.0.0.1:8080
+    policies:
+      auth: anonymous
+
+  - id: public-login-alias
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /login
+      methods: [POST]
+    upstream:
+      url: http://127.0.0.1:8080
+    policies:
+      auth: anonymous
+
+  - id: logout-cookie-cleanup
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /api/logout
+      methods: [POST]
+    upstream:
+      url: http://127.0.0.1:8080
+    policies:
+      auth: anonymous
+
+  - id: logout-alias-cookie-cleanup
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /logout
+      methods: [POST]
+    upstream:
+      url: http://127.0.0.1:8080
+    policies:
+      auth: anonymous
+
+  - id: public-create-account
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /api/create_account
+      methods: [POST]
+    upstream:
+      url: http://127.0.0.1:8080
+    policies:
+      auth: anonymous
+
+  - id: public-google-oauth
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /api/auth/google
+      methods: [GET]
+    upstream:
+      url: http://127.0.0.1:8080
+    policies:
+      auth: anonymous
+
+  - id: public-github-callback
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /api/integrations/github/callback
+      methods: [GET]
+    upstream:
+      url: http://127.0.0.1:8080
+    policies:
+      auth: anonymous
+
+  - id: public-verify-email
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /api/verify_email
+      methods: [GET]
+    upstream:
+      url: http://127.0.0.1:8080
+    policies:
+      auth: anonymous
+
+  - id: public-resend-verification
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /api/resend_verification_email
+      methods: [POST]
+    upstream:
+      url: http://127.0.0.1:8080
+    policies:
+      auth: anonymous
+
+  - id: public-password-reset
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /api/password-reset
+      methods: [POST]
+    upstream:
+      url: http://127.0.0.1:8080
+    policies:
+      auth: anonymous
+
+  - id: public-product-helper
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /api/public/product-helper
+      methods: [POST]
+    upstream:
+      url: http://127.0.0.1:8080
+    policies:
+      auth: anonymous
+
+  - id: public-map-view
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /api/maps/view
+      methods: [GET]
+    upstream:
+      url: http://127.0.0.1:8080
+    policies:
+      auth: anonymous
+
+  - id: stripe-webhook
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /api/stripe/webhook
+      methods: [POST]
+    upstream:
+      url: http://127.0.0.1:8080
+    policies:
+      auth: anonymous
+
+  - id: upstream-health
+    match:
+      hosts: [api.example.com, example-api, localhost, 127.0.0.1]
+      pathPrefix: /health
+      methods: [GET]
+    upstream:
+      url: http://127.0.0.1:8080
+    policies:
+      auth: anonymous
+
+  - id: protected-map-websocket
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /ws/maps
+      methods: [GET]
+    upstream:
+      url: http://127.0.0.1:8080
+      websocket: true
+      websocketOrigins: [https://app.example.com]
+    policies:
+      auth: browser-session
+      forwardCredential: true
+
+  - id: protected-websocket
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /ws
+      methods: [GET]
+    upstream:
+      url: http://127.0.0.1:8080
+      websocket: true
+      websocketOrigins: [https://app.example.com]
+    policies:
+      auth: browser-session
+      forwardCredential: true
+
+  - id: api-preflight
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /api
+      methods: [OPTIONS]
+    upstream:
+      url: http://127.0.0.1:8080
+    policies:
+      auth: anonymous
+
+  - id: protected-api
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /api
+      methods: [GET, HEAD, POST, PUT, PATCH, DELETE]
+    upstream:
+      url: http://127.0.0.1:8080
+    policies:
+      auth: browser-session
+      forwardCredential: true
+
+  - id: protected-media
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /media
+      methods: [GET, HEAD]
+    upstream:
+      url: http://127.0.0.1:8080
+    policies:
+      auth: browser-session
+      forwardCredential: true

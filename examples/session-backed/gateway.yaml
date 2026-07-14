@@ -1,0 +1,306 @@
+# Deployment template. Replace the all-zero digest before startup.
+version: 1
+
+service:
+  name: example-edge
+  environment: production
+
+plugins:
+  directory: /app/plugins
+  artifacts:
+    - id: dual-session-auth
+      file: dual-session-gateway-plugin-0.2.0-plugin.jar
+      sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+      sourceUrl: https://artifacts.example.test/example/dual-session-gateway-plugin-0.2.0-plugin.jar
+
+server:
+  host: 0.0.0.0
+  port: 8080
+  externalScheme: https
+  trustedProxyClientIpHeader: Fly-Client-IP
+
+management:
+  livePath: /live
+  readyPath: /ready
+  hosts: [localhost, 127.0.0.1]
+
+security:
+  maxWebSocketFrameBytes: 1048576
+  webSocketFrameQueueCapacity: 8
+  maxWebSocketConnectionMillis: 300000
+
+auth:
+  providers:
+    browser-session:
+      type: dual-session
+      options:
+        host: session-manager.flycast
+        port: "80"
+        tls: "false"
+        deadlineMillis: "1500"
+        maxAttempts: "3"
+        jwtSecretRef: env://SESSION_MANAGER_CLIENT_HMAC_SECRET
+        namespace: example
+        tenantId: default
+        expectedIssuer: example-api
+        cookieName: auth_session_cookie
+        csrfCookieName: csrf_token
+        csrfHeaderName: X-CSRF-Token
+        csrfEnabled: "true"
+
+routes:
+  # Longest-prefix exceptions are intentionally listed before the broad /api route for review,
+  # although runtime selection is based on prefix length rather than declaration order.
+  - id: public-api-login
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /api/login
+      methods: [POST]
+    upstream:
+      url: http://example-api:8080
+      requestHeaders:
+        X-Example-Edge-Auth: env://EXAMPLE_EDGE_SHARED_SECRET
+        X-Example-Edge-Host: env://EXAMPLE_EDGE_HOST
+    policies:
+      auth: anonymous
+
+  - id: public-login-alias
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /login
+      methods: [POST]
+    upstream:
+      url: http://example-api:8080
+      requestHeaders:
+        X-Example-Edge-Auth: env://EXAMPLE_EDGE_SHARED_SECRET
+        X-Example-Edge-Host: env://EXAMPLE_EDGE_HOST
+    policies:
+      auth: anonymous
+
+  # Logout must reach the API even when the edge can no longer validate the
+  # session cookie, because only the API response can expire browser cookies.
+  - id: logout-cookie-cleanup
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /api/logout
+      methods: [POST]
+    upstream:
+      url: http://example-api:8080
+      requestHeaders:
+        X-Example-Edge-Auth: env://EXAMPLE_EDGE_SHARED_SECRET
+        X-Example-Edge-Host: env://EXAMPLE_EDGE_HOST
+    policies:
+      auth: anonymous
+
+  - id: logout-alias-cookie-cleanup
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /logout
+      methods: [POST]
+    upstream:
+      url: http://example-api:8080
+      requestHeaders:
+        X-Example-Edge-Auth: env://EXAMPLE_EDGE_SHARED_SECRET
+        X-Example-Edge-Host: env://EXAMPLE_EDGE_HOST
+    policies:
+      auth: anonymous
+
+  - id: public-create-account
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /api/create_account
+      methods: [POST]
+    upstream:
+      url: http://example-api:8080
+      requestHeaders:
+        X-Example-Edge-Auth: env://EXAMPLE_EDGE_SHARED_SECRET
+        X-Example-Edge-Host: env://EXAMPLE_EDGE_HOST
+    policies:
+      auth: anonymous
+
+  - id: public-google-oauth
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /api/auth/google
+      methods: [GET]
+    upstream:
+      url: http://example-api:8080
+      requestHeaders:
+        X-Example-Edge-Auth: env://EXAMPLE_EDGE_SHARED_SECRET
+        X-Example-Edge-Host: env://EXAMPLE_EDGE_HOST
+    policies:
+      auth: anonymous
+
+  - id: public-github-callback
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /api/integrations/github/callback
+      methods: [GET]
+    upstream:
+      url: http://example-api:8080
+      requestHeaders:
+        X-Example-Edge-Auth: env://EXAMPLE_EDGE_SHARED_SECRET
+        X-Example-Edge-Host: env://EXAMPLE_EDGE_HOST
+    policies:
+      auth: anonymous
+
+  - id: public-verify-email
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /api/verify_email
+      methods: [GET]
+    upstream:
+      url: http://example-api:8080
+      requestHeaders:
+        X-Example-Edge-Auth: env://EXAMPLE_EDGE_SHARED_SECRET
+        X-Example-Edge-Host: env://EXAMPLE_EDGE_HOST
+    policies:
+      auth: anonymous
+
+  - id: public-resend-verification
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /api/resend_verification_email
+      methods: [POST]
+    upstream:
+      url: http://example-api:8080
+      requestHeaders:
+        X-Example-Edge-Auth: env://EXAMPLE_EDGE_SHARED_SECRET
+        X-Example-Edge-Host: env://EXAMPLE_EDGE_HOST
+    policies:
+      auth: anonymous
+
+  - id: public-password-reset
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /api/password-reset
+      methods: [POST]
+    upstream:
+      url: http://example-api:8080
+      requestHeaders:
+        X-Example-Edge-Auth: env://EXAMPLE_EDGE_SHARED_SECRET
+        X-Example-Edge-Host: env://EXAMPLE_EDGE_HOST
+    policies:
+      auth: anonymous
+
+  - id: public-product-helper
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /api/public/product-helper
+      methods: [POST]
+    upstream:
+      url: http://example-api:8080
+      requestHeaders:
+        X-Example-Edge-Auth: env://EXAMPLE_EDGE_SHARED_SECRET
+        X-Example-Edge-Host: env://EXAMPLE_EDGE_HOST
+    policies:
+      auth: anonymous
+
+  - id: public-map-view
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /api/maps/view
+      methods: [GET]
+    upstream:
+      url: http://example-api:8080
+      requestHeaders:
+        X-Example-Edge-Auth: env://EXAMPLE_EDGE_SHARED_SECRET
+        X-Example-Edge-Host: env://EXAMPLE_EDGE_HOST
+    policies:
+      auth: anonymous
+
+  - id: stripe-webhook
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /api/stripe/webhook
+      methods: [POST]
+    upstream:
+      url: http://example-api:8080
+    policies:
+      auth: anonymous
+
+  - id: upstream-health
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /health
+      methods: [GET]
+    upstream:
+      url: http://example-api:8080
+    policies:
+      auth: anonymous
+
+  - id: protected-map-websocket
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /ws/maps
+      methods: [GET]
+    upstream:
+      url: http://example-api:8080
+      websocket: true
+      websocketOrigins: [https://app.example.com]
+      requestHeaders:
+        X-Example-Edge-Auth: env://EXAMPLE_EDGE_SHARED_SECRET
+        X-Example-Edge-Host: env://EXAMPLE_EDGE_HOST
+    policies:
+      auth: browser-session
+      forwardCredential: true
+
+  - id: protected-websocket
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /ws
+      methods: [GET]
+    upstream:
+      url: http://example-api:8080
+      websocket: true
+      websocketOrigins: [https://app.example.com]
+      requestHeaders:
+        X-Example-Edge-Auth: env://EXAMPLE_EDGE_SHARED_SECRET
+        X-Example-Edge-Host: env://EXAMPLE_EDGE_HOST
+    policies:
+      auth: browser-session
+      forwardCredential: true
+
+  # Browser preflights do not carry the session cookie. The API remains the
+  # CORS policy authority and decides whether each requested origin/method/header is allowed.
+  - id: api-preflight
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /api
+      methods: [OPTIONS]
+    upstream:
+      url: http://example-api:8080
+      requestHeaders:
+        X-Example-Edge-Auth: env://EXAMPLE_EDGE_SHARED_SECRET
+        X-Example-Edge-Host: env://EXAMPLE_EDGE_HOST
+    policies:
+      auth: anonymous
+
+  - id: protected-api
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /api
+      methods: [GET, HEAD, POST, PUT, PATCH, DELETE]
+    upstream:
+      url: http://example-api:8080
+      requestHeaders:
+        X-Example-Edge-Auth: env://EXAMPLE_EDGE_SHARED_SECRET
+        X-Example-Edge-Host: env://EXAMPLE_EDGE_HOST
+    policies:
+      auth: browser-session
+      # Keep both edge and API validation during migration. See the accompanying README.
+      forwardCredential: true
+
+  - id: protected-media
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /media
+      methods: [GET, HEAD]
+    upstream:
+      url: http://example-api:8080
+      requestHeaders:
+        X-Example-Edge-Auth: env://EXAMPLE_EDGE_SHARED_SECRET
+        X-Example-Edge-Host: env://EXAMPLE_EDGE_HOST
+    policies:
+      auth: browser-session
+      forwardCredential: true

@@ -1,0 +1,20 @@
+services:
+  upstream:
+    image: hashicorp/http-echo:1.0
+    command:
+      - -listen=:5678
+      - -text={"service":"example-upstream"}
+
+  gateway:
+    build:
+      context: ../..
+    command:
+      - --config=/etc/modular-gateway/gateway.yaml
+    environment:
+      DEMO_API_KEY: local-development-key-change-me
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./gateway.yaml:/etc/modular-gateway/gateway.yaml:ro
+    depends_on:
+      - upstream

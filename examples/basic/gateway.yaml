@@ -1,0 +1,53 @@
+version: 1
+
+service:
+  name: example-gateway
+  environment: development
+
+server:
+  host: 0.0.0.0
+  port: 8080
+  shutdownGraceMillis: 5000
+  shutdownTimeoutMillis: 15000
+
+management:
+  livePath: /live
+  readyPath: /ready
+  hosts:
+    - localhost
+    - 127.0.0.1
+
+security:
+  maxRequestBodyBytes: 1048576
+  responseHeaders:
+    X-Content-Type-Options: nosniff
+    Referrer-Policy: no-referrer
+    X-Frame-Options: DENY
+
+auth:
+  providers:
+    demo-key:
+      type: api-key
+      options:
+        header: X-API-Key
+        secretRef: env://DEMO_API_KEY
+        subject: example-client
+        scopes: echo:read
+
+routes:
+  - id: echo-route
+    match:
+      hosts:
+        - localhost
+      pathPrefix: /echo
+      methods:
+        - GET
+        - POST
+    upstream:
+      url: http://upstream:5678
+      stripPrefix: true
+      connectTimeoutMillis: 2000
+      requestTimeoutMillis: 10000
+    policies:
+      auth: demo-key
+      forwardCredential: false

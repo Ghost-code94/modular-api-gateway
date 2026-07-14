@@ -1,0 +1,12 @@
+Modular API Gateway
+Copyright 2026 Modular API Gateway contributors
+
+This product was independently authored under the Apache License, Version 2.0.
+It does not contain or copy source code from the GPL-3.0-licensed
+session_management_system project and does not include its dual-session
+artifacts as dependencies.
+
+Third-party dependencies retain their respective copyrights and licenses.
+Consult the dependency metadata and distributed dependency notices when
+redistributing a binary bundle.
+

@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Verify reactor
+        run: ./mvnw -B -ntp clean verify
+      - name: Verify distribution notices
+        run: |
+          set -euo pipefail
+          jar tf gateway-app/target/modular-api-gateway.jar > /tmp/gateway-jar-entries.txt
+          grep -Fxq 'META-INF/LICENSE' /tmp/gateway-jar-entries.txt
+          grep -Fxq 'META-INF/NOTICE' /tmp/gateway-jar-entries.txt
+          grep -Fxq 'META-INF/THIRD-PARTY-NOTICES.txt' /tmp/gateway-jar-entries.txt
+          unzip -p gateway-app/target/modular-api-gateway.jar META-INF/NOTICE | grep -Fq 'Modular API Gateway'
+      - name: Build container
+        run: docker build --tag modular-api-gateway:test .
+      - name: Start example stack
+        run: docker compose -p modular-gateway-ci -f examples/basic/docker-compose.yaml up --build -d
+      - name: Verify example stack
+        run: |
+          for attempt in {1..30}; do
+            if curl --fail --silent --max-time 2 -H 'Host: localhost' http://127.0.0.1:8080/live; then
+              break
+            fi
+            if [ "$attempt" -eq 30 ]; then
+              docker compose -p modular-gateway-ci -f examples/basic/docker-compose.yaml logs
+              exit 1
+            fi
+            sleep 1
+          done
+
+          missing_status="$(curl --silent --output /tmp/missing-body --write-out '%{http_code}' \
+            -H 'Host: localhost' http://127.0.0.1:8080/echo)"
+          test "$missing_status" = "401"
+          test "$(cat /tmp/missing-body)" = '{"error":"authentication_required"}'
+
+          test "$(curl --fail --silent \
+            -H 'Host: localhost' \
+            -H 'X-API-Key: local-development-key-change-me' \
+            http://127.0.0.1:8080/echo)" = '{"service":"example-upstream"}'
+          test "$(docker compose -p modular-gateway-ci -f examples/basic/docker-compose.yaml \
+            exec -T gateway id -u)" = "10001"
+      - name: Stop example stack
+        if: always()
+        run: docker compose -p modular-gateway-ci -f examples/basic/docker-compose.yaml down --remove-orphans

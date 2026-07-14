@@ -1,0 +1,141 @@
+package io.github.ghostcode94.gateway.core
+
+import io.github.ghostcode94.gateway.config.ConfigurationException
+import io.github.ghostcode94.gateway.config.GatewayConfig
+import io.github.ghostcode94.gateway.spi.AuthenticationProviderBinding
+import io.github.ghostcode94.gateway.spi.AuthenticationProviderContext
+import io.github.ghostcode94.gateway.spi.AuthenticationProviderFactory
+import io.github.ghostcode94.gateway.spi.HealthContributor
+import io.github.ghostcode94.gateway.spi.SecretReference
+import io.github.ghostcode94.gateway.spi.SecretResolver
+
+class GatewayComponents private constructor(
+    val authenticationProviders: Map<String, AuthenticationProviderBinding>,
+    val upstreamRequestHeaders: Map<String, Map<String, CharArray>>,
+    val healthRegistry: HealthRegistry,
+    private val closeables: List<AutoCloseable>,
+    private val secretValues: List<CharArray>,
+) : AutoCloseable {
+    override fun close() {
+        closeables.asReversed().forEach { closeable -> runCatching { closeable.close() } }
+        secretValues.forEach { value -> value.fill('\u0000') }
+    }
+
+    companion object {
+        fun fromConfig(
+            config: GatewayConfig,
+            secretResolver: SecretResolver,
+            providerFactories: Collection<AuthenticationProviderFactory>,
+            moduleHealthContributors: Collection<HealthContributor> = emptyList(),
+            resolveUpstreamRequestHeaders: Boolean = true,
+        ): GatewayComponents {
+            val factories = providerFactories.associateBy { it.type }
+            val providers = linkedMapOf<String, AuthenticationProviderBinding>()
+            val closeables = mutableListOf<AutoCloseable>()
+            val secretValues = mutableListOf<CharArray>()
+            val errors = mutableListOf<String>()
+            val referencedProviderIds = config.routes
+                .map { it.policies.auth }
+                .filterNot { it == "anonymous" }
+                .toSet()
+
+            config.auth.providers.filterKeys { it in referencedProviderIds }.forEach { (id, provider) ->
+                val factory = factories[provider.type] ?: return@forEach
+                val binding = try {
+                    factory.create(
+                        AuthenticationProviderContext(
+                            providerId = id,
+                            options = provider.options.toMap(),
+                            secretResolver = secretResolver,
+                        ),
+                    )
+                } catch (cause: ProviderStartupException) {
+                    errors += "auth provider '$id' ${cause.message}"
+                    return@forEach
+                } catch (_: Exception) {
+                    errors += "auth provider '$id' could not be created"
+                    return@forEach
+                }
+
+                validateBinding(id, binding, errors)
+                providers[id] = binding
+                binding.closeable?.let(closeables::add)
+            }
+
+            val healthContributors = moduleHealthContributors + providers.values.flatMap { it.healthContributors }
+            healthContributors
+                .groupingBy { it.id }
+                .eachCount()
+                .filterValues { it > 1 }
+                .keys
+                .forEach { errors += "health contributor '$it' is registered more than once" }
+
+            val upstreamRequestHeaders = if (resolveUpstreamRequestHeaders) {
+                config.routes.associate { route ->
+                    route.id to route.upstream.requestHeaders.mapNotNull { (name, reference) ->
+                        val value = secretResolver.resolve(SecretReference(reference))
+                        if (
+                            value == null ||
+                            value.all(Char::isWhitespace) ||
+                            value.any { character -> character.code < 0x20 || character.code == 0x7f }
+                        ) {
+                            value?.fill('\u0000')
+                            errors += "route '${route.id}' upstream request header '$name' could not resolve its configured secret"
+                            null
+                        } else {
+                            secretValues += value
+                            name to value
+                        }
+                    }.toMap()
+                }
+            } else {
+                config.routes.associate { route -> route.id to emptyMap() }
+            }
+
+            if (errors.isNotEmpty()) {
+                closeables.asReversed().forEach { closeable -> runCatching { closeable.close() } }
+                secretValues.forEach { value -> value.fill('\u0000') }
+                throw ConfigurationException(errors.distinct())
+            }
+            return GatewayComponents(
+                authenticationProviders = providers.toMap(),
+                upstreamRequestHeaders = upstreamRequestHeaders,
+                healthRegistry = HealthRegistry(healthContributors.toList()),
+                closeables = closeables.toList(),
+                secretValues = secretValues.toList(),
+            )
+        }
+
+        private fun validateBinding(
+            providerId: String,
+            binding: AuthenticationProviderBinding,
+            errors: MutableList<String>,
+        ) {
+            val challenge = binding.challenge
+            if (challenge != null && (
+                    challenge.isBlank() ||
+                        challenge.any { it == '\r' || it == '\n' }
+                    )
+            ) {
+                errors += "auth provider '$providerId' returned an invalid challenge"
+            }
+            binding.credentialDisposition.stripHeaders.forEach { header ->
+                if (!HTTP_FIELD_NAME.matches(header)) {
+                    errors += "auth provider '$providerId' returned invalid credential header metadata"
+                }
+            }
+            binding.credentialDisposition.stripCookies.forEach { cookie ->
+                if (!HTTP_FIELD_NAME.matches(cookie)) {
+                    errors += "auth provider '$providerId' returned invalid credential cookie metadata"
+                }
+            }
+            binding.healthContributors.forEach { contributor ->
+                if (contributor.id.isBlank() || contributor.id.any { it == '\r' || it == '\n' }) {
+                    errors += "auth provider '$providerId' returned an invalid health contributor id"
+                }
+            }
+        }
+
+        private val HTTP_FIELD_NAME = Regex("^[!#\\x24%&'*+.^_`|~0-9A-Za-z-]+$")
+    }
+}
