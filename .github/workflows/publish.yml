@@ -25,7 +25,64 @@ jobs:
           server-id: github
           server-username: MAVEN_USERNAME
           server-password: MAVEN_PASSWORD
+      - name: Resolve package version
+        id: package
+        run: |
+          set -euo pipefail
+          version="$(./mvnw -q -ntp help:evaluate -Dexpression=project.version -DforceStdout)"
+          if [[ -z "$version" ]]; then
+            echo "::error::Unable to resolve project version from Maven"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Check published package version
+        id: publish-gate
+        env:
+          MAVEN_USERNAME: ${{ github.actor }}
+          MAVEN_PASSWORD: ${{ secrets.GH_TOKEN }}
+          PACKAGE_VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${MAVEN_PASSWORD}" ]]; then
+            echo "::error::GH_TOKEN secret is required to inspect GitHub Packages"
+            exit 1
+          fi
+
+          artifacts=(
+            modular-api-gateway-parent
+            gateway-spi
+            gateway-config
+            gateway-core
+            gateway-runtime-ktor
+            gateway-embedded-ktor16
+            gateway-app
+          )
+          published=0
+          missing=0
+
+          for artifact in "${artifacts[@]}"; do
+            metadata_file="/tmp/${artifact}-maven-metadata.xml"
+            metadata_url="https://maven.pkg.github.com/${GITHUB_REPOSITORY}/io/github/ghostcode94/gateway/${artifact}/maven-metadata.xml"
+            status="$(curl -sS -u "${MAVEN_USERNAME}:${MAVEN_PASSWORD}" -o "$metadata_file" -w "%{http_code}" "$metadata_url")"
+            if [[ "$status" == "200" ]] && grep -q "<version>${PACKAGE_VERSION}</version>" "$metadata_file"; then
+              published=$((published + 1))
+            else
+              missing=$((missing + 1))
+            fi
+          done
+
+          if [[ "$published" -eq "${#artifacts[@]}" ]]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "All gateway packages version ${PACKAGE_VERSION} already exist; skipping publish."
+          elif [[ "$published" -eq 0 ]]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "No gateway packages version ${PACKAGE_VERSION} exist; publishing."
+          else
+            echo "::error::Gateway package version ${PACKAGE_VERSION} is partially published (${published} published, ${missing} missing). Bump the version or repair the missing packages before publishing."
+            exit 1
+          fi
       - name: Publish package
+        if: steps.publish-gate.outputs.publish == 'true'
         run: ./mvnw -B -ntp deploy
         env:
           MAVEN_USERNAME: ${{ github.actor }}
