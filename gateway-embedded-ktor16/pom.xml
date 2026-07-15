@@ -9,18 +9,7 @@
         <version>0.1.0</version>
     </parent>
     <artifactId>gateway-embedded-ktor16</artifactId>
-    <name>Gateway Embedded Ktor 1.6 Runtime</name>
-    <dependencyManagement>
-        <dependencies>
-            <dependency>
-                <groupId>io.ktor</groupId>
-                <artifactId>ktor-bom</artifactId>
-                <version>${ktor1.version}</version>
-                <type>pom</type>
-                <scope>import</scope>
-            </dependency>
-        </dependencies>
-    </dependencyManagement>
+    <name>Gateway Embedded Ktor Runtime</name>
     <dependencies>
         <dependency>
             <groupId>io.github.ghostcode94.gateway</groupId>
@@ -29,8 +18,7 @@
         </dependency>
         <dependency>
             <groupId>io.ktor</groupId>
-            <artifactId>ktor-server-core</artifactId>
-            <version>${ktor1.version}</version>
+            <artifactId>ktor-server-core-jvm</artifactId>
         </dependency>
         <dependency>
             <groupId>org.jetbrains.kotlin</groupId>
@@ -39,14 +27,22 @@
         </dependency>
         <dependency>
             <groupId>io.ktor</groupId>
-            <artifactId>ktor-server-test-host</artifactId>
-            <version>${ktor1.version}</version>
+            <artifactId>ktor-server-test-host-jvm</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>io.ktor</groupId>
-            <artifactId>ktor-server-host-common</artifactId>
-            <version>${ktor1.version}</version>
+            <artifactId>ktor-server-host-common-jvm</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.ktor</groupId>
+            <artifactId>ktor-server-websockets-jvm</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.ktor</groupId>
+            <artifactId>ktor-client-websockets-jvm</artifactId>
             <scope>test</scope>
         </dependency>
     </dependencies>

@@ -11,17 +11,29 @@ import io.github.ghostcode94.gateway.config.ServiceConfig
 import io.github.ghostcode94.gateway.config.UpstreamConfig
 import io.github.ghostcode94.gateway.spi.SecretReference
 import io.github.ghostcode94.gateway.spi.SecretResolver
-import io.ktor.application.call
+import io.ktor.client.plugins.websocket.WebSockets as ClientWebSockets
+import io.ktor.client.plugins.websocket.webSocketSession
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.url
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
-import io.ktor.response.respondText
-import io.ktor.routing.get
-import io.ktor.routing.routing
-import io.ktor.server.testing.handleRequest
-import io.ktor.server.testing.withTestApplication
+import io.ktor.server.application.install
+import io.ktor.server.application.call
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.get
+import io.ktor.server.routing.routing
+import io.ktor.server.testing.testApplication
+import io.ktor.server.websocket.WebSockets as ServerWebSockets
+import io.ktor.server.websocket.webSocket
+import io.ktor.websocket.Frame
+import io.ktor.websocket.close
+import io.ktor.websocket.readText
+import io.ktor.websocket.send
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -29,21 +41,22 @@ class EmbeddedGatewayKtorTest {
     @Test
     fun `anonymous route proceeds in-process after admission`() {
         withRuntime(config()) { runtime ->
-            withTestApplication({
-                installEmbeddedGateway(runtime)
-                routing {
-                    get("/health") {
-                        assertTrue(call.embeddedGatewayAdmitted())
-                        call.respondText("ok")
+            testApplication {
+                application {
+                    installEmbeddedGateway(runtime)
+                    routing {
+                        get("/health") {
+                            assertTrue(call.embeddedGatewayAdmitted())
+                            call.respondText("ok")
+                        }
                     }
                 }
-            }) {
-                val response = handleRequest(HttpMethod.Get, "/health") {
-                    addHeader(HttpHeaders.Host, "api.example.test")
-                }.response
+                val response = client.get("/health") {
+                    header(HttpHeaders.Host, "api.example.test")
+                }
 
-                assertEquals(HttpStatusCode.OK, response.status())
-                assertEquals("ok", response.content)
+                assertEquals(HttpStatusCode.OK, response.status)
+                assertEquals("ok", response.bodyAsText())
                 assertEquals("nosniff", response.headers["X-Content-Type-Options"])
             }
         }
@@ -52,27 +65,28 @@ class EmbeddedGatewayKtorTest {
     @Test
     fun `protected route authenticates and exposes gateway identity`() {
         withRuntime(config()) { runtime ->
-            withTestApplication({
-                installEmbeddedGateway(runtime)
-                routing {
-                    get("/api/profile") {
-                        assertEquals("protected-api", call.attributes[EmbeddedGatewayRouteKey])
-                        assertNotNull(call.embeddedGatewayIdentity())
-                        call.respondText("profile")
+            testApplication {
+                application {
+                    installEmbeddedGateway(runtime)
+                    routing {
+                        get("/api/profile") {
+                            assertEquals("protected-api", call.attributes[EmbeddedGatewayRouteKey])
+                            assertNotNull(call.embeddedGatewayIdentity())
+                            call.respondText("profile")
+                        }
                     }
                 }
-            }) {
-                val missing = handleRequest(HttpMethod.Get, "/api/profile") {
-                    addHeader(HttpHeaders.Host, "api.example.test")
-                }.response
-                val accepted = handleRequest(HttpMethod.Get, "/api/profile") {
-                    addHeader(HttpHeaders.Host, "api.example.test")
-                    addHeader("X-API-Key", "test-secret")
-                }.response
+                val missing = client.get("/api/profile") {
+                    header(HttpHeaders.Host, "api.example.test")
+                }
+                val accepted = client.get("/api/profile") {
+                    header(HttpHeaders.Host, "api.example.test")
+                    header("X-API-Key", "test-secret")
+                }
 
-                assertEquals(HttpStatusCode.Unauthorized, missing.status())
-                assertEquals(HttpStatusCode.OK, accepted.status())
-                assertEquals("profile", accepted.content)
+                assertEquals(HttpStatusCode.Unauthorized, missing.status)
+                assertEquals(HttpStatusCode.OK, accepted.status)
+                assertEquals("profile", accepted.bodyAsText())
             }
         }
     }
@@ -80,15 +94,16 @@ class EmbeddedGatewayKtorTest {
     @Test
     fun `readiness checks plugin health through embedded runtime`() {
         withRuntime(config()) { runtime ->
-            withTestApplication({
-                installEmbeddedGateway(runtime)
-            }) {
-                val response = handleRequest(HttpMethod.Get, "/ready") {
-                    addHeader(HttpHeaders.Host, "localhost")
-                }.response
+            testApplication {
+                application {
+                    installEmbeddedGateway(runtime)
+                }
+                val response = client.get("/ready") {
+                    header(HttpHeaders.Host, "localhost")
+                }
 
-                assertEquals(HttpStatusCode.OK, response.status())
-                assertEquals("{\"status\":\"UP\",\"checks\":0}", response.content)
+                assertEquals(HttpStatusCode.OK, response.status)
+                assertEquals("{\"status\":\"UP\",\"checks\":0}", response.bodyAsText())
             }
         }
     }
@@ -96,30 +111,38 @@ class EmbeddedGatewayKtorTest {
     @Test
     fun `websocket admission enforces exact origin before API route`() {
         withRuntime(config()) { runtime ->
-            withTestApplication({
-                installEmbeddedGateway(runtime)
-                routing {
-                    get("/ws") { call.respondText("accepted") }
+            testApplication {
+                application {
+                    install(ServerWebSockets)
+                    installEmbeddedGateway(runtime)
+                    routing {
+                        webSocket("/ws") {
+                            send("accepted")
+                        }
+                    }
                 }
-            }) {
-                val wrongOrigin = handleRequest(HttpMethod.Get, "/ws") {
-                    addHeader(HttpHeaders.Host, "api.example.test")
-                    addHeader("X-API-Key", "test-secret")
-                    addHeader(HttpHeaders.Upgrade, "websocket")
-                    addHeader(HttpHeaders.Connection, "Upgrade")
-                    addHeader(HttpHeaders.Origin, "https://evil.example")
-                }.response
-                val accepted = handleRequest(HttpMethod.Get, "/ws") {
-                    addHeader(HttpHeaders.Host, "api.example.test")
-                    addHeader("X-API-Key", "test-secret")
-                    addHeader(HttpHeaders.Upgrade, "websocket")
-                    addHeader(HttpHeaders.Connection, "Upgrade")
-                    addHeader(HttpHeaders.Origin, "https://app.example.test")
-                }.response
+                val wsClient = createClient {
+                    install(ClientWebSockets)
+                }
 
-                assertEquals(HttpStatusCode.Forbidden, wrongOrigin.status())
-                assertEquals(HttpStatusCode.OK, accepted.status())
-                assertEquals("accepted", accepted.content)
+                assertFailsWith<Exception> {
+                    wsClient.webSocketSession {
+                        url("ws://localhost/ws")
+                        header(HttpHeaders.Host, "api.example.test")
+                        header("X-API-Key", "test-secret")
+                        header(HttpHeaders.Origin, "https://evil.example")
+                    }
+                }
+                val accepted = wsClient.webSocketSession {
+                    url("ws://localhost/ws")
+                    header(HttpHeaders.Host, "api.example.test")
+                    header("X-API-Key", "test-secret")
+                    header(HttpHeaders.Origin, "https://app.example.test")
+                }
+
+                val frame = accepted.incoming.receive() as Frame.Text
+                assertEquals("accepted", frame.readText())
+                accepted.close()
             }
         }
     }

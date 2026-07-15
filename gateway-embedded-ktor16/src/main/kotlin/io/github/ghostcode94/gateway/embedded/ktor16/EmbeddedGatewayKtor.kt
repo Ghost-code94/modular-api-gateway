@@ -9,21 +9,21 @@ import io.github.ghostcode94.gateway.core.ResolvedRoute
 import io.github.ghostcode94.gateway.spi.AuthenticationResult
 import io.github.ghostcode94.gateway.spi.Identity
 import io.github.ghostcode94.gateway.spi.RequestMetadata
-import io.ktor.application.Application
-import io.ktor.application.ApplicationCall
-import io.ktor.application.ApplicationCallPipeline
-import io.ktor.application.ApplicationStarted
-import io.ktor.application.ApplicationStopping
-import io.ktor.application.call
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
-import io.ktor.request.header
-import io.ktor.request.httpMethod
-import io.ktor.request.path
-import io.ktor.request.queryString
-import io.ktor.response.respondText
+import io.ktor.server.application.Application
+import io.ktor.server.application.ApplicationCall
+import io.ktor.server.application.ApplicationCallPipeline
+import io.ktor.server.application.ApplicationStarted
+import io.ktor.server.application.ApplicationStopping
+import io.ktor.server.application.call
+import io.ktor.server.request.header
+import io.ktor.server.request.httpMethod
+import io.ktor.server.request.path
+import io.ktor.server.request.queryString
+import io.ktor.server.response.respondText
 import io.ktor.util.AttributeKey
 import java.net.Inet6Address
 import java.net.InetAddress
@@ -55,7 +55,7 @@ fun Application.installEmbeddedGateway(
         }
     }
 
-    intercept(ApplicationCallPipeline.Features) {
+    intercept(ApplicationCallPipeline.Plugins) {
         runtime.config.security.responseHeaders.forEach { (name, value) ->
             call.response.headers.append(name, value, safeOnly = false)
         }
@@ -240,8 +240,9 @@ internal fun ApplicationCall.effectiveClientAddress(trustedProxyHeader: String?)
 private fun ApplicationCall.isWebSocketUpgradeCandidate(): Boolean {
     if (request.httpMethod != HttpMethod.Get) return false
     val upgrades = request.headers.getAll(HttpHeaders.Upgrade).orEmpty()
-    if (upgrades.size != 1 || !upgrades.single().equals("websocket", ignoreCase = true)) return false
-    return "upgrade" in connectionNominatedHeaders(request.headers)
+    val hasWebSocketUpgrade = upgrades.singleOrNull()?.equals("websocket", ignoreCase = true) == true
+    val hasWebSocketKey = request.headers[HttpHeaders.SecWebSocketKey] != null
+    return (hasWebSocketUpgrade || hasWebSocketKey) && "upgrade" in connectionNominatedHeaders(request.headers)
 }
 
 private fun connectionNominatedHeaders(headers: io.ktor.http.Headers): Set<String> =
