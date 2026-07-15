@@ -1,10 +1,14 @@
-# Embedded Ktor 1.6 Runtime
+# Embedded Ktor Runtime
 
-`gateway-embedded-ktor16` lets a Ktor 1.6 application run the gateway policy
+`gateway-embedded-ktor16` lets a Ktor 3.5 application run the gateway policy
 engine inside its own process instead of starting the standalone reverse proxy.
 It is intended for applications such as `ghostcache-api` that already own the
 listener and routing but still want the same configurable host, route,
 authentication-plugin, WebSocket-origin, body-size, and readiness behavior.
+
+The artifact and package keep the historical `ktor16` suffix so existing host
+applications can upgrade the dependency without changing imports. The module is
+compiled and tested against Ktor `3.5.1`.
 
 ## Dependency
 
@@ -19,7 +23,7 @@ application, then depend on the embedded runtime:
 </dependency>
 ```
 
-The module is compiled against Ktor `1.6.8`. It is separate from
+The module is separate from
 `gateway-runtime-ktor`, which targets the standalone launcher runtime.
 
 ## Installation

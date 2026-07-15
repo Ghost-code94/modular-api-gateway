@@ -33,7 +33,7 @@ See [Architecture](docs/architecture.md) and [ADR 0001](docs/adr/0001-gateway-sc
 | Per-route secret-backed upstream request headers with inbound spoof stripping | Implemented |
 | Management-host-restricted liveness and readiness endpoints | Implemented; plugins may contribute readiness checks |
 | Custom `SecretResolver` and `HttpClient` injection in embedded use | Implemented |
-| Ktor 1.6 embedded admission runtime for in-process API use | Implemented |
+| Ktor 3.5 embedded admission runtime for in-process API use | Implemented |
 | Fixed trusted-ingress public scheme and strict single client-IP source | Implemented; requires listener network restriction |
 | Authorization and rate-limit contracts | Contract only |
 | Provider-specific authentication protocols | Supplied by optional plugins, not gateway core |
@@ -50,7 +50,7 @@ The detailed delivery sequence is in the [Roadmap](docs/roadmap.md).
 | `gateway-config` | Strict YAML model plus structural and post-discovery provider validation |
 | `gateway-core` | Route resolution, API-key provider, pinned plugin loading, environment secrets, and health aggregation |
 | `gateway-runtime-ktor` | Ktor request pipeline, identity context, and reverse proxy adapter |
-| `gateway-embedded-ktor16` | Ktor 1.6 admission middleware for applications that want gateway policy in-process |
+| `gateway-embedded-ktor16` | Ktor 3.5 admission middleware for applications that want gateway policy in-process; artifact name retained for compatibility |
 | `gateway-app` | Plugin-aware Netty launcher and executable shaded JAR |
 
 ## Requirements
@@ -70,7 +70,7 @@ The executable JAR is produced at:
 gateway-app/target/modular-api-gateway.jar
 ```
 
-The embeddable Ktor 1.6 library JAR is produced at:
+The embeddable Ktor 3.5 library JAR is produced at:
 
 ```text
 gateway-embedded-ktor16/target/gateway-embedded-ktor16-0.1.0.jar
@@ -145,7 +145,7 @@ Configuration is validated before the server binds. Unknown YAML properties, inv
 - [Architecture](docs/architecture.md)
 - [Origin extraction audit](docs/origin-extraction-audit.md)
 - [Configuration reference](docs/configuration.md)
-- [Embedded Ktor 1.6 runtime](docs/embedded-ktor16.md)
+- [Embedded Ktor runtime](docs/embedded-ktor16.md)
 - [Security model](docs/security-model.md)
 - [Plugin and SPI authoring](docs/plugin-authoring.md)
 - [External session authority integration](docs/session-architecture.md)

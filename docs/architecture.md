@@ -90,7 +90,7 @@ handshake authorization without adding session-specific revocation semantics.
 WebSocket route configuration remains generic and contains no session or
 GhostCache types.
 
-The standalone Ktor adapter exposes `ApplicationCall.gatewayIdentity()` for embedding code. The embedded Ktor 1.6 adapter exposes `ApplicationCall.embeddedGatewayAdmitted()` and `ApplicationCall.embeddedGatewayIdentity()`. The gateway does not automatically turn identity fields into upstream headers. A plain subject header would be forgeable unless the upstream connection and assertion design establish an independent trust boundary.
+The standalone Ktor adapter exposes `ApplicationCall.gatewayIdentity()` for embedding code. The embedded Ktor adapter exposes `ApplicationCall.embeddedGatewayAdmitted()` and `ApplicationCall.embeddedGatewayIdentity()`. The gateway does not automatically turn identity fields into upstream headers. A plain subject header would be forgeable unless the upstream connection and assertion design establish an independent trust boundary.
 
 ## Authentication binding
 
