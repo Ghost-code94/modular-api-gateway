@@ -44,9 +44,9 @@ plugins:
   directory: /opt/gateway/plugins
   artifacts:
     - id: dual-session-auth
-      file: dual-session-gateway-plugin-0.2.0-plugin.jar
+      file: dual-session-gateway-plugin-0.2.1-plugin.jar
       sha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
-      sourceUrl: https://artifacts.example.test/session/dual-session-gateway-plugin-0.2.0-plugin.jar
+      sourceUrl: https://artifacts.example.test/session/dual-session-gateway-plugin-0.2.1-plugin.jar
 
 auth:
   providers:
