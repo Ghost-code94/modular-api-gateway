@@ -53,6 +53,13 @@ The detailed delivery sequence is in the [Roadmap](docs/roadmap.md).
 | `gateway-embedded-ktor16` | Ktor 3.5 admission middleware for applications that want gateway policy in-process; artifact name retained for compatibility |
 | `gateway-app` | Plugin-aware Netty launcher and executable shaded JAR |
 
+## Runtime function map
+
+- `gateway-app` runs the standalone edge service: it accepts plaintext HTTP/1, matches exact hosts plus method/path prefixes, optionally authenticates, strips provider credentials unless configured otherwise, injects configured upstream service headers, and proxies HTTP or explicit WebSocket routes.
+- `gateway-embedded-ktor16` runs the same route and authentication policy inside an existing Ktor 3.5 application. It admits or rejects requests and attaches generic gateway identity metadata, but it does not open upstream proxy connections or inject upstream headers.
+- `gateway-core` owns route resolution, plugin acquisition, plugin lifecycle, API-key authentication, secret resolution, credential stripping metadata, and readiness aggregation.
+- `gateway-spi` is the only contract that external authentication plugins compile against. Provider-specific credentials, session stores, remote clients, caching, proof checks, and health probes belong to the plugin and its backing service.
+
 ## Requirements
 
 - JDK 21
@@ -73,7 +80,7 @@ gateway-app/target/modular-api-gateway.jar
 The embeddable Ktor 3.5 library JAR is produced at:
 
 ```text
-gateway-embedded-ktor16/target/gateway-embedded-ktor16-0.1.0.jar
+gateway-embedded-ktor16/target/gateway-embedded-ktor16-0.1.1.jar
 ```
 
 The binary includes `META-INF/LICENSE`, the merged project/dependency `META-INF/NOTICE`, and a generated `META-INF/THIRD-PARTY-NOTICES.txt`. The container also exposes the license and notice files under `/app`.
