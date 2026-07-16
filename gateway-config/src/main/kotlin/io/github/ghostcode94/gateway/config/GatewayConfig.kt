@@ -8,6 +8,7 @@ data class GatewayConfig(
     val management: ManagementConfig = ManagementConfig(),
     val security: SecurityConfig = SecurityConfig(),
     val auth: AuthConfig = AuthConfig(),
+    val rateLimit: RateLimitConfig = RateLimitConfig(),
     val routes: List<RouteConfig> = emptyList(),
 )
 
@@ -60,6 +61,10 @@ data class SecurityConfig(
 }
 
 data class AuthConfig(
+    val providers: Map<String, ProviderConfig> = emptyMap(),
+)
+
+data class RateLimitConfig(
     val providers: Map<String, ProviderConfig> = emptyMap(),
 )
 

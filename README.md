@@ -34,14 +34,18 @@ It currently supports:
 - downloadable auth plugins pinned by SHA-256;
 - session-auth plugins when the developer provides one;
 - WebSocket admission and proxying where enabled;
+- plugin-provided rate-limit providers that embedded hosts can call through
+  the gateway SPI;
 - request IDs and defensive header handling;
 - liveness and readiness endpoints;
 - embedded Ktor 3.5 admission middleware;
 - standalone Ktor/Netty reverse proxy mode.
 
-Authorization and rate limiting are still contract-level extension points. The
-gateway defines where those belong, but it does not yet ship a full stock
-authorization or rate-limit engine.
+Authorization and automatic per-route rate limiting are still contract-level
+extension points. The gateway defines where those belong, validates configured
+plugin providers, and exposes provider-backed `RateLimiter` instances to
+embedded hosts, but it does not yet ship a full stock authorization engine or
+automatic route-level rate-limit policy runner.
 
 ## Use It As An Embedded JAR
 
@@ -67,7 +71,7 @@ hop. It is admission middleware inside the API process.
 <dependency>
   <groupId>io.github.ghostcode94.gateway</groupId>
   <artifactId>gateway-embedded-ktor16</artifactId>
-  <version>0.1.2</version>
+  <version>0.1.3</version>
 </dependency>
 ```
 
@@ -201,9 +205,9 @@ plugins:
   directory: /app/plugins
   artifacts:
     - id: dual-session-auth
-      file: dual-session-gateway-plugin-0.2.2-plugin.jar
+      file: dual-session-gateway-plugin-0.2.3-plugin.jar
       sha256: "replace-with-real-sha256"
-      sourceUrl: https://packages.example.com/dual-session-gateway-plugin-0.2.2-plugin.jar
+      sourceUrl: https://packages.example.com/dual-session-gateway-plugin-0.2.3-plugin.jar
 
 auth:
   providers:
@@ -228,7 +232,22 @@ auth:
         cookieSecure: "true"
         cookieSameSite: lax
         cookiePath: /
+
+rateLimit:
+  providers:
+    browser-rate-limit:
+      type: dual-session-redis-rate-limit
+      options:
+        redisUrlRef: env://SESSION_REDIS_URL
+        redisCommandTimeoutMillis: "1500"
+        redisKeyPrefix: "gateway:"
 ```
+
+Embedded APIs can retrieve that configured provider with
+`runtime.rateLimiter("browser-rate-limit")` and make policy decisions in their
+own route code. Standalone mode starts and reports health for the configured
+provider, but automatic route-level rate-limit enforcement is not implemented
+yet.
 
 Then protected routes use:
 

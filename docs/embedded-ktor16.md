@@ -19,7 +19,7 @@ application, then depend on the embedded runtime:
 <dependency>
   <groupId>io.github.ghostcode94.gateway</groupId>
   <artifactId>gateway-embedded-ktor16</artifactId>
-  <version>0.1.2</version>
+  <version>0.1.3</version>
 </dependency>
 ```
 
@@ -71,9 +71,9 @@ needed, their own session validation.
 ## Behavior
 
 Embedded mode loads the same strict YAML model and plugin artifacts as the
-standalone gateway. It validates providers, starts only route-referenced plugin
-providers, aggregates plugin readiness, and closes provider resources when the
-Ktor application stops.
+standalone gateway. It validates providers, starts route-referenced auth
+providers plus explicitly configured rate-limit providers, aggregates plugin
+readiness, and closes provider resources when the Ktor application stops.
 
 For each request it:
 
@@ -87,6 +87,11 @@ For each request it:
 - invokes the route's configured authentication provider;
 - attaches admission, route ID, and generic identity attributes before the
   application's normal route handlers continue.
+
+Configured rate-limit providers are available to host code through
+`runtime.rateLimiter(providerId)` or `runtime.rateLimiterOrNull(providerId)`.
+The embedded middleware does not enforce rate limits automatically; the host API
+chooses the policy id, key, limit, and window for the operation being protected.
 
 Embedded mode does not proxy. `routes[].upstream.url` remains required for
 configuration compatibility, but no upstream connection is opened. Route

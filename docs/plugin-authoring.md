@@ -4,7 +4,7 @@ Plugins add authentication providers without adding provider-specific code or de
 
 ## Compatibility contract
 
-Plugins compile against `io.github.ghostcode94.gateway:gateway-spi:0.1.2` and expose one `GatewayPluginProvider` through Java `ServiceLoader`:
+Plugins compile against `io.github.ghostcode94.gateway:gateway-spi:0.1.3` and expose one `GatewayPluginProvider` through Java `ServiceLoader`:
 
 ```text
 META-INF/services/io.github.ghostcode94.gateway.spi.GatewayPluginProvider
@@ -171,9 +171,11 @@ class ExamplePlugin : GatewayPluginProvider {
         version = "1.2.3",
         spiVersion = GatewaySpi.VERSION,
         providerTypes = setOf("external-cookie"),
+        rateLimitProviderTypes = setOf("external-rate-limit"),
     )
 
     override val authenticationProviderFactories = listOf(ExampleFactory())
+    override val rateLimitProviderFactories = listOf(ExampleRateLimitFactory())
 }
 
 class ExampleFactory : AuthenticationProviderFactory {
@@ -200,7 +202,13 @@ class ExampleFactory : AuthenticationProviderFactory {
 }
 ```
 
-Plugins own provider-specific protocols, data models, proof checks, remote clients, caching, and resource cleanup. Gateway core and runtime must remain unaware of those details.
+Rate-limit factories follow the same shape: validate string options, create the
+plugin-owned backend client, and return a `RateLimitProviderBinding` with a
+generic `RateLimiter`, optional health contributors, and closeables. Embedded
+hosts can then call the configured limiter by provider id without linking to
+the plugin's Redis/client implementation.
+
+Plugins own provider-specific protocols, data models, proof checks, remote clients, caching, rate-limit storage, and resource cleanup. Gateway core and runtime must remain unaware of those details.
 
 ## Security rules
 

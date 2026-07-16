@@ -5,6 +5,7 @@ import io.github.ghostcode94.gateway.config.GatewayConfigValidator
 import io.github.ghostcode94.gateway.config.AuthConfig
 import io.github.ghostcode94.gateway.config.ManagementConfig
 import io.github.ghostcode94.gateway.config.PluginsConfig
+import io.github.ghostcode94.gateway.config.RateLimitConfig
 import io.github.ghostcode94.gateway.config.RouteMatchConfig
 import io.github.ghostcode94.gateway.config.SecurityConfig
 import io.github.ghostcode94.gateway.core.ApiKeyAuthenticationProviderFactory
@@ -53,20 +54,26 @@ class GatewayRuntime private constructor(
                 validatePluginProviders(plugins)
                 val factories = listOf(ApiKeyAuthenticationProviderFactory()) +
                     plugins.flatMap { it.authenticationProviderFactories }
-                GatewayConfigValidator().validate(snapshot, factories)
+                val rateLimitFactories = plugins.flatMap { it.rateLimitProviderFactories }
+                GatewayConfigValidator().validate(snapshot, factories, rateLimitFactories)
                 val referencedProviderTypes = snapshot.routes
                     .map { it.policies.auth }
                     .filterNot { it == "anonymous" }
                     .mapNotNull { snapshot.auth.providers[it]?.type }
                     .toSet()
+                val referencedRateLimitTypes = snapshot.rateLimit.providers.values
+                    .map { it.type }
+                    .toSet()
                 val activePlugins = plugins.filter { plugin ->
-                    plugin.authenticationProviderFactories.any { it.type in referencedProviderTypes }
+                    plugin.authenticationProviderFactories.any { it.type in referencedProviderTypes } ||
+                        plugin.rateLimitProviderFactories.any { it.type in referencedRateLimitTypes }
                 }
                 activePlugins.forEach(GatewayPluginProvider::start)
                 val createdComponents = GatewayComponents.fromConfig(
                     config = snapshot,
                     secretResolver = secretResolver,
                     providerFactories = factories,
+                    rateLimitProviderFactories = rateLimitFactories,
                     moduleHealthContributors = activePlugins.flatMap { it.healthContributors },
                 )
                 components = createdComponents
@@ -121,6 +128,10 @@ class GatewayRuntime private constructor(
                 if (types.toSet() != descriptor.providerTypes) {
                     errors += "plugin '${descriptor.id}' descriptor providerTypes do not match its factories"
                 }
+                val rateLimitTypes = provider.rateLimitProviderFactories.map { it.type }
+                if (rateLimitTypes.toSet() != descriptor.rateLimitProviderTypes) {
+                    errors += "plugin '${descriptor.id}' descriptor rateLimitProviderTypes do not match its factories"
+                }
             }
             if (errors.isNotEmpty()) {
                 throw io.github.ghostcode94.gateway.config.ConfigurationException(errors.distinct())
@@ -148,6 +159,11 @@ private fun GatewayConfig.snapshot(): GatewayConfig = copy(
     ),
     auth = AuthConfig(
         providers = auth.providers.mapValues { (_, provider) ->
+            provider.copy(options = provider.options.toMap())
+        }.toMap(),
+    ),
+    rateLimit = RateLimitConfig(
+        providers = rateLimit.providers.mapValues { (_, provider) ->
             provider.copy(options = provider.options.toMap())
         }.toMap(),
     ),
