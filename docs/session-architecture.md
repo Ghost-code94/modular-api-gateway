@@ -4,9 +4,10 @@
 
 Session management remains an external authority. The gateway does not define
 session records, storage, Redis keys, cookie contents, expiry rules,
-request-proof algorithms, or provider clients. It exposes a generic
-authentication plugin SPI plus optional plugin-owned `SessionOperations` for
-embedded hosts that need login/logout/revocation helpers.
+request-proof algorithms, rate-limit counters, or provider clients. It exposes
+a generic authentication plugin SPI plus optional plugin-owned
+`SessionOperations` and `RateLimiter` bindings for embedded hosts that need
+login/logout/revocation helpers or shared Redis-backed request limiting.
 
 ```text
 browser/client
@@ -22,7 +23,7 @@ modular API gateway
     v
 upstream API
     |
-    +-- optional embedded call to plugin-owned SessionOperations
+    +-- optional embedded call to plugin-owned SessionOperations/RateLimiter
 ```
 
 The session-management project owns the service, storage semantics, client libraries, and gateway plugin. The plugin translates the authority's result into `AuthenticationResult` and `Identity`; it does not move session ownership into the gateway.
@@ -48,9 +49,9 @@ plugins:
   directory: /opt/gateway/plugins
   artifacts:
     - id: dual-session-auth
-      file: dual-session-gateway-plugin-0.2.2-plugin.jar
+      file: dual-session-gateway-plugin-0.2.3-plugin.jar
       sha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
-      sourceUrl: https://artifacts.example.test/session/dual-session-gateway-plugin-0.2.2-plugin.jar
+      sourceUrl: https://artifacts.example.test/session/dual-session-gateway-plugin-0.2.3-plugin.jar
 
 auth:
   providers:
@@ -75,6 +76,15 @@ auth:
         cookieSecure: "true"
         cookieSameSite: lax
         cookiePath: /
+
+rateLimit:
+  providers:
+    browser-rate-limit:
+      type: dual-session-redis-rate-limit
+      options:
+        redisUrlRef: env://SESSION_REDIS_URL
+        redisCommandTimeoutMillis: "1500"
+        redisKeyPrefix: "gateway:"
 
 routes:
   - id: private-api
@@ -107,7 +117,7 @@ The external plugin should map authority decisions as follows:
 
 The gateway returns stable 401, 403, or 503 responses without exposing reason codes. A cookie-oriented binding normally sets `challenge = null` and lists its exact credential cookie names in `CredentialDisposition.stripCookies`.
 
-The plugin owns remote deadlines, connection pooling, authority protocol, expiry interpretation, proof checks, caching, and health. It may expose health contributors so authority outages affect readiness according to the plugin's documented policy.
+The plugin owns remote deadlines, connection pooling, authority protocol, expiry interpretation, proof checks, rate-limit counter storage, caching, and health. It may expose health contributors so authority outages affect readiness according to the plugin's documented policy.
 
 ## Upstream migration
 

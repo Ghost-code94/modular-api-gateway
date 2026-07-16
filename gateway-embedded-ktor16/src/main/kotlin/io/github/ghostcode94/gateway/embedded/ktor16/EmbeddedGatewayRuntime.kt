@@ -7,6 +7,7 @@ import io.github.ghostcode94.gateway.config.GatewayConfigLoader
 import io.github.ghostcode94.gateway.config.GatewayConfigValidator
 import io.github.ghostcode94.gateway.config.ManagementConfig
 import io.github.ghostcode94.gateway.config.PluginsConfig
+import io.github.ghostcode94.gateway.config.RateLimitConfig
 import io.github.ghostcode94.gateway.config.RouteMatchConfig
 import io.github.ghostcode94.gateway.config.SecurityConfig
 import io.github.ghostcode94.gateway.core.ApiKeyAuthenticationProviderFactory
@@ -17,6 +18,7 @@ import io.github.ghostcode94.gateway.core.LoadedGatewayPlugins
 import io.github.ghostcode94.gateway.core.RouteTable
 import io.github.ghostcode94.gateway.spi.GatewayPluginProvider
 import io.github.ghostcode94.gateway.spi.GatewaySpi
+import io.github.ghostcode94.gateway.spi.RateLimiter
 import io.github.ghostcode94.gateway.spi.SecretResolver
 import io.github.ghostcode94.gateway.spi.SessionOperations
 import java.nio.file.Path
@@ -44,6 +46,13 @@ class EmbeddedGatewayRuntime private constructor(
 
     fun sessionOperationsOrNull(providerId: String): SessionOperations? =
         components.sessionOperations[providerId]
+
+    fun rateLimiter(providerId: String): RateLimiter =
+        components.rateLimiters[providerId]
+            ?: throw IllegalArgumentException("rate limit provider '$providerId' is not configured")
+
+    fun rateLimiterOrNull(providerId: String): RateLimiter? =
+        components.rateLimiters[providerId]
 
     fun authenticationProviderOptions(providerId: String): Map<String, String>? =
         config.auth.providers[providerId]?.options?.toMap()
@@ -87,20 +96,26 @@ class EmbeddedGatewayRuntime private constructor(
                 validatePluginProviders(plugins)
                 val factories = listOf(ApiKeyAuthenticationProviderFactory()) +
                     plugins.flatMap { it.authenticationProviderFactories }
-                GatewayConfigValidator().validate(snapshot, factories)
+                val rateLimitFactories = plugins.flatMap { it.rateLimitProviderFactories }
+                GatewayConfigValidator().validate(snapshot, factories, rateLimitFactories)
                 val referencedProviderTypes = snapshot.routes
                     .map { it.policies.auth }
                     .filterNot { it == "anonymous" }
                     .mapNotNull { snapshot.auth.providers[it]?.type }
                     .toSet()
+                val referencedRateLimitTypes = snapshot.rateLimit.providers.values
+                    .map { it.type }
+                    .toSet()
                 val activePlugins = plugins.filter { plugin ->
-                    plugin.authenticationProviderFactories.any { it.type in referencedProviderTypes }
+                    plugin.authenticationProviderFactories.any { it.type in referencedProviderTypes } ||
+                        plugin.rateLimitProviderFactories.any { it.type in referencedRateLimitTypes }
                 }
                 activePlugins.forEach(GatewayPluginProvider::start)
                 val createdComponents = GatewayComponents.fromConfig(
                     config = snapshot,
                     secretResolver = secretResolver,
                     providerFactories = factories,
+                    rateLimitProviderFactories = rateLimitFactories,
                     moduleHealthContributors = activePlugins.flatMap { it.healthContributors },
                     resolveUpstreamRequestHeaders = false,
                 )
@@ -133,6 +148,10 @@ class EmbeddedGatewayRuntime private constructor(
                 if (types.toSet() != descriptor.providerTypes) {
                     errors += "plugin '${descriptor.id}' descriptor providerTypes do not match its factories"
                 }
+                val rateLimitTypes = provider.rateLimitProviderFactories.map { it.type }
+                if (rateLimitTypes.toSet() != descriptor.rateLimitProviderTypes) {
+                    errors += "plugin '${descriptor.id}' descriptor rateLimitProviderTypes do not match its factories"
+                }
             }
             if (errors.isNotEmpty()) throw ConfigurationException(errors.distinct())
         }
@@ -158,6 +177,11 @@ private fun GatewayConfig.snapshot(): GatewayConfig = copy(
     ),
     auth = AuthConfig(
         providers = auth.providers.mapValues { (_, provider) ->
+            provider.copy(options = provider.options.toMap())
+        }.toMap(),
+    ),
+    rateLimit = RateLimitConfig(
+        providers = rateLimit.providers.mapValues { (_, provider) ->
             provider.copy(options = provider.options.toMap())
         }.toMap(),
     ),

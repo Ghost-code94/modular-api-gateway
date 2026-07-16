@@ -5,6 +5,11 @@ import com.fasterxml.jackson.core.JsonProcessingException
 import io.github.ghostcode94.gateway.spi.AuthenticationProviderBinding
 import io.github.ghostcode94.gateway.spi.AuthenticationProviderContext
 import io.github.ghostcode94.gateway.spi.AuthenticationProviderFactory
+import io.github.ghostcode94.gateway.spi.RateLimitProviderBinding
+import io.github.ghostcode94.gateway.spi.RateLimitProviderContext
+import io.github.ghostcode94.gateway.spi.RateLimitProviderFactory
+import io.github.ghostcode94.gateway.spi.RateLimitDecision
+import io.github.ghostcode94.gateway.spi.RateLimiter
 import java.nio.file.Files
 import kotlin.io.path.createTempFile
 import kotlin.io.path.writeText
@@ -42,6 +47,41 @@ class GatewayConfigLoaderTest {
         }
 
         assertTrue(error.message.orEmpty().contains("auth provider 'custom-auth' (custom-type)"))
+        assertTrue(error.message.orEmpty().contains("requires options.required"))
+    }
+
+    @Test
+    fun `performs rate limit provider validation only after factories are discovered`() {
+        val config = GatewayConfig(
+            version = 1,
+            service = ServiceConfig("test"),
+            rateLimit = RateLimitConfig(
+                providers = mapOf(
+                    "redis-limiter" to ProviderConfig("custom-limiter", mapOf("required" to "")),
+                ),
+            ),
+        )
+
+        GatewayConfigValidator().validateBase(config)
+        val factory = object : RateLimitProviderFactory {
+            override val type: String = "custom-limiter"
+
+            override fun validate(options: Map<String, String>): List<String> =
+                if (options["required"].isNullOrBlank()) listOf("requires options.required") else emptyList()
+
+            override fun create(context: RateLimitProviderContext): RateLimitProviderBinding =
+                RateLimitProviderBinding(limiter = RateLimiter { _ -> RateLimitDecision.Allowed() })
+        }
+
+        val error = assertFailsWith<ConfigurationException> {
+            GatewayConfigValidator().validate(
+                config,
+                providerFactories = emptyList(),
+                rateLimitProviderFactories = listOf(factory)
+            )
+        }
+
+        assertTrue(error.message.orEmpty().contains("rate limit provider 'redis-limiter' (custom-limiter)"))
         assertTrue(error.message.orEmpty().contains("requires options.required"))
     }
 

@@ -1,6 +1,7 @@
 package io.github.ghostcode94.gateway.config
 
 import io.github.ghostcode94.gateway.spi.AuthenticationProviderFactory
+import io.github.ghostcode94.gateway.spi.RateLimitProviderFactory
 import java.net.URI
 
 class ConfigurationException(val errors: List<String>) : IllegalArgumentException(
@@ -22,11 +23,19 @@ class GatewayConfigValidator {
     fun validate(
         config: GatewayConfig,
         providerFactories: Collection<AuthenticationProviderFactory>,
+        rateLimitProviderFactories: Collection<RateLimitProviderFactory> = emptyList(),
     ) {
         val errors = collectBaseErrors(config)
         val duplicateTypes = providerFactories.groupingBy { it.type }.eachCount().filterValues { it > 1 }.keys
         duplicateTypes.forEach { errors += "authentication provider type '$it' is registered more than once" }
         val factories = providerFactories.associateBy { it.type }
+        val duplicateRateLimitTypes = rateLimitProviderFactories
+            .groupingBy { it.type }
+            .eachCount()
+            .filterValues { it > 1 }
+            .keys
+        duplicateRateLimitTypes.forEach { errors += "rate limit provider type '$it' is registered more than once" }
+        val rateLimitFactories = rateLimitProviderFactories.associateBy { it.type }
 
         config.auth.providers.forEach { (id, provider) ->
             val factory = factories[provider.type]
@@ -40,6 +49,22 @@ class GatewayConfigValidator {
                 }
                 providerErrors.forEach { error ->
                     errors += "auth provider '$id' (${provider.type}): $error"
+                }
+            }
+        }
+
+        config.rateLimit.providers.forEach { (id, provider) ->
+            val factory = rateLimitFactories[provider.type]
+            if (factory == null) {
+                errors += "rate limit provider '$id' has unsupported type '${provider.type}'"
+            } else {
+                val providerErrors = try {
+                    factory.validate(provider.options.toMap())
+                } catch (_: Exception) {
+                    listOf("plugin validation failed")
+                }
+                providerErrors.forEach { error ->
+                    errors += "rate limit provider '$id' (${provider.type}): $error"
                 }
             }
         }
@@ -156,6 +181,13 @@ class GatewayConfigValidator {
             if (id == "anonymous") errors += "auth provider id 'anonymous' is reserved for public access"
             if (!idPattern.matches(provider.type)) {
                 errors += "auth provider '$id' type '${provider.type}' must match ${idPattern.pattern}"
+            }
+        }
+
+        config.rateLimit.providers.forEach { (id, provider) ->
+            validateId("rate limit provider", id, errors)
+            if (!idPattern.matches(provider.type)) {
+                errors += "rate limit provider '$id' type '${provider.type}' must match ${idPattern.pattern}"
             }
         }
 
