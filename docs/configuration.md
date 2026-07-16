@@ -64,6 +64,12 @@ auth:
         subject: service-client
         scopes: catalog:read,catalog:write
 
+rateLimit:
+  providers: {}
+
+keyManagement:
+  providers: {}
+
 routes:
   - id: catalog-api
     match:
@@ -95,6 +101,8 @@ A runnable container-oriented example is available at [examples/basic/gateway.ya
 | `management` | No | See below | Health paths and additional accepted hosts. |
 | `security` | No | See below | Request declaration limit and response headers. |
 | `auth` | No | Empty providers | Authentication provider definitions. |
+| `rateLimit` | No | Empty providers | Optional plugin-owned rate-limit provider definitions for embedded hosts. |
+| `keyManagement` | No | Empty providers | Optional plugin-owned key-management provider definitions for embedded hosts. |
 | `routes` | No | Empty list | Ordered source route definitions; runtime compiles by longest path prefix. |
 
 Use an explicit `routes: []` when intentionally starting a management-only process.
@@ -223,6 +231,25 @@ auth:
 ```
 
 The scopes and subject are not forwarded and no authorization policy consumes them today. A plugin-authenticated identity is retained in Ktor request context through `gatewayIdentity()` but is likewise not forwarded automatically.
+
+## `rateLimit.providers` and `keyManagement.providers`
+
+These sections use the same provider shape as `auth.providers`:
+
+```yaml
+keyManagement:
+  providers:
+    app-dek:
+      type: external-plugin-type
+      options:
+        optionName: optionValue
+```
+
+Provider ids and types use the normal gateway id syntax. The gateway validates
+the selected plugin factory at startup and exposes configured bindings to
+embedded hosts through runtime accessors. Standalone proxy routing does not
+invoke key-management providers directly; an embedding API decides when to call
+the provider and how to handle unavailable key material.
 
 ## `routes`
 
