@@ -19,7 +19,7 @@ application, then depend on the embedded runtime:
 <dependency>
   <groupId>io.github.ghostcode94.gateway</groupId>
   <artifactId>gateway-embedded-ktor16</artifactId>
-  <version>0.1.1</version>
+  <version>0.1.2</version>
 </dependency>
 ```
 
@@ -47,7 +47,7 @@ reuse, pass package prefixes with `parentFirstPackagePrefixes`:
 ```kotlin
 val runtime = EmbeddedGatewayRuntime.fromConfigFile(
     Path.of("/etc/example/gateway.yaml"),
-    parentFirstPackagePrefixes = setOf("com.example.session."),
+    parentFirstPackagePrefixes = setOf("com.example.session.", "io.lettuce."),
 )
 ```
 
@@ -95,23 +95,26 @@ there is no gateway-to-upstream HTTP hop.
 
 ## Session Plugins
 
-Session behavior remains an optional plugin concern. The gateway core and
-embedded runtime do not define session records, cookie policy, issuance,
-rotation, revocation, CSRF, or storage. A session plugin may run in the same JVM
-as the host application, but its authority service and datastore remain owned by
-the session-management system.
+Session behavior remains optional and plugin-owned. Gateway core does not define
+session records, Redis keys, cookie contents, CSRF algorithms, or persistence.
+The SPI does allow an authentication binding to expose optional
+`SessionOperations`. Embedded hosts can call those operations for login,
+logout, cookie expiry, and subject revocation while still depending only on the
+gateway SPI.
 
-This means an application can use the downloadable session plugin to reject
-bad browser sessions before route handling, while still validating the same
-credential through its own session-manager client for defense in depth.
+This means an application can use a downloadable session plugin to reject bad
+browser sessions before route handling and to issue or clear sessions after its
+own login/logout routes complete. The plugin owns the session-management
+library and storage adapter; the host API should not talk to that adapter
+directly for browser session flow.
 
 ## Session-Backed Example
 
 Use [examples/session-backed/embedded-gateway.yaml](../examples/session-backed/embedded-gateway.yaml)
 as the starting point for running gateway policy inside an upstream API process
-rather than as a separate container. The example keeps the session manager
-separate and loads a pinned session plugin JAR.
+rather than as a separate container.
 
-An API that already packages session client classes can pass a provider-specific
-`parentFirstPackagePrefixes` value so the embedded plugin reuses those classes
-while the session-manager process remains external.
+If the host already packages a library also bundled by the plugin, such as a
+Redis client, pass a reviewed `parentFirstPackagePrefixes` entry so embedded
+mode uses one copy of that library. Standalone mode normally needs no such
+override because the plugin artifact carries its own dependencies.

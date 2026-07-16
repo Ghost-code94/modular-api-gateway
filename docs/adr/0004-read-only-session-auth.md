@@ -15,7 +15,11 @@ A binding provides an `Authenticator`, optional challenge, credential dispositio
 
 Routes opt in by naming a configured provider. Installing a JAR or creating a provider does not affect routes using `anonymous` or another provider.
 
-For an external session authority, the plugin may validate credentials and request proofs but does not issue, rotate, revoke, or store sessions. Those operations remain in the authority. Gateway core has no session API or persistence privilege.
+For an external session authority, the plugin may validate credentials and
+request proofs. A plugin may also expose optional `SessionOperations` so an
+embedded host can delegate issue, clear, cookie-expiry, and subject-revocation
+work back to the same authority-owned code. Gateway core has no session storage,
+cookie algorithm, Redis keyspace, or persistence privilege.
 
 ## Consequences
 

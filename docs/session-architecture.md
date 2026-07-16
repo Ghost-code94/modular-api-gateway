@@ -2,7 +2,11 @@
 
 ## Decision
 
-Session management remains an external authority. The gateway does not define session records, storage, cookies, issuance, rotation, revocation, expiry, request-proof rules, or provider clients. It exposes only a generic authentication plugin SPI.
+Session management remains an external authority. The gateway does not define
+session records, storage, Redis keys, cookie contents, expiry rules,
+request-proof algorithms, or provider clients. It exposes a generic
+authentication plugin SPI plus optional plugin-owned `SessionOperations` for
+embedded hosts that need login/logout/revocation helpers.
 
 ```text
 browser/client
@@ -13,12 +17,12 @@ modular API gateway
     +-- separately distributed authentication plugin
     |       |
     |       v
-    |   session-manager service -> authoritative store
+    |   session-management library/client -> authoritative store
     |
     v
 upstream API
     |
-    +-- session client/adapter -> same session-manager service
+    +-- optional embedded call to plugin-owned SessionOperations
 ```
 
 The session-management project owns the service, storage semantics, client libraries, and gateway plugin. The plugin translates the authority's result into `AuthenticationResult` and `Identity`; it does not move session ownership into the gateway.
@@ -44,28 +48,33 @@ plugins:
   directory: /opt/gateway/plugins
   artifacts:
     - id: dual-session-auth
-      file: dual-session-gateway-plugin-0.2.1-plugin.jar
+      file: dual-session-gateway-plugin-0.2.2-plugin.jar
       sha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
-      sourceUrl: https://artifacts.example.test/session/dual-session-gateway-plugin-0.2.1-plugin.jar
+      sourceUrl: https://artifacts.example.test/session/dual-session-gateway-plugin-0.2.2-plugin.jar
 
 auth:
   providers:
     browser-session:
       type: dual-session
       options:
-        host: session-manager.flycast
-        port: "80"
-        tls: "false"
-        deadlineMillis: "1500"
-        maxAttempts: "3"
-        jwtSecretRef: env://SESSION_MANAGER_CLIENT_HMAC_SECRET
+        redisUrlRef: env://SESSION_REDIS_URL
+        redisCommandTimeoutMillis: "1500"
+        redisKeyPrefix: "sessions:"
         namespace: example
         tenantId: default
         expectedIssuer: example-api
+        sessionTtlSeconds: "3600"
+        csrfTtlSeconds: "3600"
         cookieName: auth_session_cookie
         csrfCookieName: csrf_token
         csrfHeaderName: X-CSRF-Token
         csrfEnabled: "true"
+        sessionCookieDomain: ""
+        csrfCookieDomain: example.test
+        legacySessionCookieDomains: ""
+        cookieSecure: "true"
+        cookieSameSite: lax
+        cookiePath: /
 
 routes:
   - id: private-api
@@ -119,8 +128,8 @@ Do not replace session validation with a plain client-controllable subject heade
 | Load and lifecycle generic plugin | Yes | Participates | No | No |
 | Parse provider credential | No | Yes | Defines contract | Optional during migration |
 | Validate credential and request proof | Maps result only | Delegates/maps | Authoritative | Via session client when required |
-| Issue, rotate, refresh, revoke, logout | No | No | Yes | Initiates through client/API |
-| Store session state and expiry | No | No | Yes | No |
+| Issue, rotate, revoke, logout | No | Exposes optional operations | Yes | Initiates via operations/client |
+| Store session state and expiry | No | Uses authority-owned adapter | Yes | No |
 | Domain authorization | No | No | No | Yes |
 | Gateway-to-upstream service credential | Injects configured secret | No | No | Verifies |
 
@@ -133,7 +142,8 @@ Do not replace session validation with a plain client-controllable subject heade
 - Treat plugin health separately from liveness; liveness must not depend on the authority.
 - Pin plugin versions and hashes, scan the artifact, and rotate the pin intentionally.
 - Protect gateway-to-authority and gateway-to-upstream traffic with private networking and transport authentication appropriate to the deployment.
-- Keep the authoritative store reachable only by the session-manager service, not directly by gateway core.
+- Keep the authoritative store reachable only by the session plugin/authority
+  components that own the session keyspace, not by gateway core.
 - WebSocket provider checks occur at handshake. Set `maxWebSocketConnectionMillis` to bound how long a connection can outlive logout, expiry, revocation, or role changes; the lease forces a newly authenticated reconnect but is not immediate revocation.
 
 See [Plugin authoring](plugin-authoring.md) for the exact SPI and [Session integration migration](session-migration-from-dual-key.md) for rollout sequencing.

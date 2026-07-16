@@ -191,7 +191,12 @@ These controls provide allowlisting and integrity, not sandboxing or code review
 
 ## External stateful authentication
 
-The gateway SPI has no session or token-store types. A separately distributed provider plugin may read cookies, validate request proofs, and call an external authority, then map the result to generic outcomes. Issuance, rotation, revocation, cookie policy, persistence, and authority credentials remain outside gateway core.
+The gateway SPI has no session-store or token-store abstraction. A separately
+distributed provider plugin may read cookies, validate request proofs, and call
+its authority, then map the result to generic outcomes. It may also expose
+optional `SessionOperations` for issue, clear, expiry, and subject-revocation
+commands. Cookie policy, persistence, Redis keyspace, and authority credentials
+remain outside gateway core and inside the plugin/authority project.
 
 Do not configure a route as anonymous on the assumption that installing a plugin protects it. A route must explicitly select a configured provider. See [External session authority integration](session-architecture.md).
 
