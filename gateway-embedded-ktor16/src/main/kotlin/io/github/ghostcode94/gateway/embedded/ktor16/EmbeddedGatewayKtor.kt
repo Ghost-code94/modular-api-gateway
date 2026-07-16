@@ -93,7 +93,7 @@ fun Application.installEmbeddedGateway(
 
     intercept(ApplicationCallPipeline.Plugins) {
         runtime.config.security.responseHeaders.forEach { (name, value) ->
-            call.response.headers.append(name, value, safeOnly = false)
+            call.appendResponseHeaderIfMutable(name, value)
         }
 
         when (val decision = admitEmbeddedGatewayRequest(call, runtime, originExtractor)) {
@@ -111,7 +111,13 @@ private fun ApplicationCall.sessionCookieHeaders(): List<String> =
 
 private fun ApplicationCall.appendSetCookieHeaders(headers: List<String>) {
     headers.forEach { header ->
-        response.headers.append(HttpHeaders.SetCookie, header, safeOnly = false)
+        appendResponseHeaderIfMutable(HttpHeaders.SetCookie, header)
+    }
+}
+
+private fun ApplicationCall.appendResponseHeaderIfMutable(name: String, value: String) {
+    if (!response.isCommitted && !response.isSent) {
+        response.headers.append(name, value, safeOnly = false)
     }
 }
 
@@ -203,7 +209,7 @@ internal suspend fun admitEmbeddedGatewayRequest(
             AuthenticationResult.InvalidCredentials,
             -> {
                 provider.challenge?.let { challenge ->
-                    call.response.headers.append(HttpHeaders.WWWAuthenticate, challenge)
+                    call.appendResponseHeaderIfMutable(HttpHeaders.WWWAuthenticate, challenge)
                 }
                 call.respondGatewayError(HttpStatusCode.Unauthorized, "authentication_required")
                 return EmbeddedGatewayDecision.Stop

@@ -4,7 +4,7 @@ Plugins add authentication providers without adding provider-specific code or de
 
 ## Compatibility contract
 
-Plugins compile against `io.github.ghostcode94.gateway:gateway-spi:0.1.3` and expose one `GatewayPluginProvider` through Java `ServiceLoader`:
+Plugins compile against `io.github.ghostcode94.gateway:gateway-spi:0.1.4` and expose one `GatewayPluginProvider` through Java `ServiceLoader`:
 
 ```text
 META-INF/services/io.github.ghostcode94.gateway.spi.GatewayPluginProvider
@@ -60,9 +60,9 @@ data class CredentialDisposition(
 )
 ```
 
-`GatewayPluginProvider.start()` and `close()` default to no-ops. After validating the full configuration, the runtime starts only plugins that export a provider type referenced by at least one route. It then creates only those referenced provider bindings. Unused configured providers do not open clients and neither their binding health nor their plugin module health contributes to readiness. Normal shutdown closes binding resources in reverse creation order, then every discovered plugin provider in reverse load order. A startup failure also closes providers that were discovered but not started. Implement `close()` so it is safe after partial initialization.
+`GatewayPluginProvider.start()` and `close()` default to no-ops. After validating the full configuration, the runtime starts only plugins that export a provider type referenced by route auth policies, rate-limit providers, or key-management providers. It creates only those referenced/configured provider bindings. Unused configured providers do not open clients and neither their binding health nor their plugin module health contributes to readiness. Normal shutdown closes binding resources in reverse creation order, then every discovered plugin provider in reverse load order. A startup failure also closes providers that were discovered but not started. Implement `close()` so it is safe after partial initialization.
 
-The descriptor `spiVersion` must equal `GatewaySpi.VERSION`. Its `id` must match the artifact ID in gateway configuration, and `providerTypes` must exactly match the types exposed by its factories. Duplicate plugin IDs or factory types fail startup.
+The descriptor `spiVersion` must equal `GatewaySpi.VERSION`. Its `id` must match the artifact ID in gateway configuration. `providerTypes`, `rateLimitProviderTypes`, and `keyManagementProviderTypes` must exactly match the types exposed by their factory collections. Duplicate plugin IDs or factory types fail startup.
 
 ## Authentication outcomes
 
@@ -172,10 +172,12 @@ class ExamplePlugin : GatewayPluginProvider {
         spiVersion = GatewaySpi.VERSION,
         providerTypes = setOf("external-cookie"),
         rateLimitProviderTypes = setOf("external-rate-limit"),
+        keyManagementProviderTypes = setOf("external-key-management"),
     )
 
     override val authenticationProviderFactories = listOf(ExampleFactory())
     override val rateLimitProviderFactories = listOf(ExampleRateLimitFactory())
+    override val keyManagementProviderFactories = listOf(ExampleKeyManagementFactory())
 }
 
 class ExampleFactory : AuthenticationProviderFactory {

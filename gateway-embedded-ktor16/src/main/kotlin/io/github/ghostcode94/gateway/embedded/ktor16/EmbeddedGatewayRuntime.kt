@@ -5,6 +5,7 @@ import io.github.ghostcode94.gateway.config.ConfigurationException
 import io.github.ghostcode94.gateway.config.GatewayConfig
 import io.github.ghostcode94.gateway.config.GatewayConfigLoader
 import io.github.ghostcode94.gateway.config.GatewayConfigValidator
+import io.github.ghostcode94.gateway.config.KeyManagementConfig
 import io.github.ghostcode94.gateway.config.ManagementConfig
 import io.github.ghostcode94.gateway.config.PluginsConfig
 import io.github.ghostcode94.gateway.config.RateLimitConfig
@@ -18,6 +19,7 @@ import io.github.ghostcode94.gateway.core.LoadedGatewayPlugins
 import io.github.ghostcode94.gateway.core.RouteTable
 import io.github.ghostcode94.gateway.spi.GatewayPluginProvider
 import io.github.ghostcode94.gateway.spi.GatewaySpi
+import io.github.ghostcode94.gateway.spi.KeyManagementOperations
 import io.github.ghostcode94.gateway.spi.RateLimiter
 import io.github.ghostcode94.gateway.spi.SecretResolver
 import io.github.ghostcode94.gateway.spi.SessionOperations
@@ -53,6 +55,13 @@ class EmbeddedGatewayRuntime private constructor(
 
     fun rateLimiterOrNull(providerId: String): RateLimiter? =
         components.rateLimiters[providerId]
+
+    fun keyManagementOperations(providerId: String): KeyManagementOperations =
+        components.keyManagementOperations[providerId]
+            ?: throw IllegalArgumentException("key-management provider '$providerId' is not configured")
+
+    fun keyManagementOperationsOrNull(providerId: String): KeyManagementOperations? =
+        components.keyManagementOperations[providerId]
 
     fun authenticationProviderOptions(providerId: String): Map<String, String>? =
         config.auth.providers[providerId]?.options?.toMap()
@@ -97,7 +106,8 @@ class EmbeddedGatewayRuntime private constructor(
                 val factories = listOf(ApiKeyAuthenticationProviderFactory()) +
                     plugins.flatMap { it.authenticationProviderFactories }
                 val rateLimitFactories = plugins.flatMap { it.rateLimitProviderFactories }
-                GatewayConfigValidator().validate(snapshot, factories, rateLimitFactories)
+                val keyManagementFactories = plugins.flatMap { it.keyManagementProviderFactories }
+                GatewayConfigValidator().validate(snapshot, factories, rateLimitFactories, keyManagementFactories)
                 val referencedProviderTypes = snapshot.routes
                     .map { it.policies.auth }
                     .filterNot { it == "anonymous" }
@@ -106,9 +116,13 @@ class EmbeddedGatewayRuntime private constructor(
                 val referencedRateLimitTypes = snapshot.rateLimit.providers.values
                     .map { it.type }
                     .toSet()
+                val referencedKeyManagementTypes = snapshot.keyManagement.providers.values
+                    .map { it.type }
+                    .toSet()
                 val activePlugins = plugins.filter { plugin ->
                     plugin.authenticationProviderFactories.any { it.type in referencedProviderTypes } ||
-                        plugin.rateLimitProviderFactories.any { it.type in referencedRateLimitTypes }
+                        plugin.rateLimitProviderFactories.any { it.type in referencedRateLimitTypes } ||
+                        plugin.keyManagementProviderFactories.any { it.type in referencedKeyManagementTypes }
                 }
                 activePlugins.forEach(GatewayPluginProvider::start)
                 val createdComponents = GatewayComponents.fromConfig(
@@ -116,6 +130,7 @@ class EmbeddedGatewayRuntime private constructor(
                     secretResolver = secretResolver,
                     providerFactories = factories,
                     rateLimitProviderFactories = rateLimitFactories,
+                    keyManagementProviderFactories = keyManagementFactories,
                     moduleHealthContributors = activePlugins.flatMap { it.healthContributors },
                     resolveUpstreamRequestHeaders = false,
                 )
@@ -152,6 +167,10 @@ class EmbeddedGatewayRuntime private constructor(
                 if (rateLimitTypes.toSet() != descriptor.rateLimitProviderTypes) {
                     errors += "plugin '${descriptor.id}' descriptor rateLimitProviderTypes do not match its factories"
                 }
+                val keyManagementTypes = provider.keyManagementProviderFactories.map { it.type }
+                if (keyManagementTypes.toSet() != descriptor.keyManagementProviderTypes) {
+                    errors += "plugin '${descriptor.id}' descriptor keyManagementProviderTypes do not match its factories"
+                }
             }
             if (errors.isNotEmpty()) throw ConfigurationException(errors.distinct())
         }
@@ -182,6 +201,11 @@ private fun GatewayConfig.snapshot(): GatewayConfig = copy(
     ),
     rateLimit = RateLimitConfig(
         providers = rateLimit.providers.mapValues { (_, provider) ->
+            provider.copy(options = provider.options.toMap())
+        }.toMap(),
+    ),
+    keyManagement = KeyManagementConfig(
+        providers = keyManagement.providers.mapValues { (_, provider) ->
             provider.copy(options = provider.options.toMap())
         }.toMap(),
     ),

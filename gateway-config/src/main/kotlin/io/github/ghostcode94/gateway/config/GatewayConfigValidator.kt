@@ -1,6 +1,7 @@
 package io.github.ghostcode94.gateway.config
 
 import io.github.ghostcode94.gateway.spi.AuthenticationProviderFactory
+import io.github.ghostcode94.gateway.spi.KeyManagementProviderFactory
 import io.github.ghostcode94.gateway.spi.RateLimitProviderFactory
 import java.net.URI
 
@@ -24,6 +25,7 @@ class GatewayConfigValidator {
         config: GatewayConfig,
         providerFactories: Collection<AuthenticationProviderFactory>,
         rateLimitProviderFactories: Collection<RateLimitProviderFactory> = emptyList(),
+        keyManagementProviderFactories: Collection<KeyManagementProviderFactory> = emptyList(),
     ) {
         val errors = collectBaseErrors(config)
         val duplicateTypes = providerFactories.groupingBy { it.type }.eachCount().filterValues { it > 1 }.keys
@@ -36,6 +38,13 @@ class GatewayConfigValidator {
             .keys
         duplicateRateLimitTypes.forEach { errors += "rate limit provider type '$it' is registered more than once" }
         val rateLimitFactories = rateLimitProviderFactories.associateBy { it.type }
+        val duplicateKeyManagementTypes = keyManagementProviderFactories
+            .groupingBy { it.type }
+            .eachCount()
+            .filterValues { it > 1 }
+            .keys
+        duplicateKeyManagementTypes.forEach { errors += "key-management provider type '$it' is registered more than once" }
+        val keyManagementFactories = keyManagementProviderFactories.associateBy { it.type }
 
         config.auth.providers.forEach { (id, provider) ->
             val factory = factories[provider.type]
@@ -65,6 +74,22 @@ class GatewayConfigValidator {
                 }
                 providerErrors.forEach { error ->
                     errors += "rate limit provider '$id' (${provider.type}): $error"
+                }
+            }
+        }
+
+        config.keyManagement.providers.forEach { (id, provider) ->
+            val factory = keyManagementFactories[provider.type]
+            if (factory == null) {
+                errors += "key-management provider '$id' has unsupported type '${provider.type}'"
+            } else {
+                val providerErrors = try {
+                    factory.validate(provider.options.toMap())
+                } catch (_: Exception) {
+                    listOf("plugin validation failed")
+                }
+                providerErrors.forEach { error ->
+                    errors += "key-management provider '$id' (${provider.type}): $error"
                 }
             }
         }
@@ -188,6 +213,13 @@ class GatewayConfigValidator {
             validateId("rate limit provider", id, errors)
             if (!idPattern.matches(provider.type)) {
                 errors += "rate limit provider '$id' type '${provider.type}' must match ${idPattern.pattern}"
+            }
+        }
+
+        config.keyManagement.providers.forEach { (id, provider) ->
+            validateId("key-management provider", id, errors)
+            if (!idPattern.matches(provider.type)) {
+                errors += "key-management provider '$id' type '${provider.type}' must match ${idPattern.pattern}"
             }
         }
 

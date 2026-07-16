@@ -1,7 +1,7 @@
 package io.github.ghostcode94.gateway.spi
 
 object GatewaySpi {
-    const val VERSION: Int = 3
+    const val VERSION: Int = 4
 }
 
 data class PluginDescriptor(
@@ -10,6 +10,7 @@ data class PluginDescriptor(
     val spiVersion: Int,
     val providerTypes: Set<String>,
     val rateLimitProviderTypes: Set<String> = emptySet(),
+    val keyManagementProviderTypes: Set<String> = emptySet(),
 )
 
 /**
@@ -24,6 +25,9 @@ interface GatewayPluginProvider : AutoCloseable {
     val authenticationProviderFactories: Collection<AuthenticationProviderFactory>
 
     val rateLimitProviderFactories: Collection<RateLimitProviderFactory>
+        get() = emptyList()
+
+    val keyManagementProviderFactories: Collection<KeyManagementProviderFactory>
         get() = emptyList()
 
     val healthContributors: Collection<HealthContributor>

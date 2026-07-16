@@ -27,6 +27,12 @@
     "auth": {
       "$ref": "#/$defs/auth"
     },
+    "rateLimit": {
+      "$ref": "#/$defs/providerSection"
+    },
+    "keyManagement": {
+      "$ref": "#/$defs/providerSection"
+    },
     "routes": {
       "type": "array",
       "items": {
@@ -226,6 +232,21 @@
                 }
               }
             ]
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/provider"
+          }
+        }
+      }
+    },
+    "providerSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "providers": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/id"
           },
           "additionalProperties": {
             "$ref": "#/$defs/provider"

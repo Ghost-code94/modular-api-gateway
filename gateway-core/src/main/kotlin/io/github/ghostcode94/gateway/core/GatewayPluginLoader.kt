@@ -152,6 +152,20 @@ object GatewayPluginLoader {
                 .filterValues { it > 1 }
                 .keys
                 .forEach { errors += "plugin authentication provider type '$it' is registered more than once" }
+            providers
+                .flatMap { it.rateLimitProviderFactories }
+                .groupingBy { it.type }
+                .eachCount()
+                .filterValues { it > 1 }
+                .keys
+                .forEach { errors += "plugin rate limit provider type '$it' is registered more than once" }
+            providers
+                .flatMap { it.keyManagementProviderFactories }
+                .groupingBy { it.type }
+                .eachCount()
+                .filterValues { it > 1 }
+                .keys
+                .forEach { errors += "plugin key-management provider type '$it' is registered more than once" }
 
             if (errors.isNotEmpty()) throw ConfigurationException(errors.distinct())
             return LoadedGatewayPlugins(providers.toList(), classLoaders.toList())
@@ -305,6 +319,26 @@ object GatewayPluginLoader {
         }
         factoryTypes.filterNot(ID::matches).forEach {
             errors += "plugin artifact '$expectedId' returned an invalid provider type"
+        }
+        val rateLimitTypes = provider.rateLimitProviderFactories.map { it.type }
+        if (rateLimitTypes.toSet() != descriptor.rateLimitProviderTypes) {
+            errors += "plugin artifact '$expectedId' descriptor rateLimitProviderTypes do not match its factories"
+        }
+        if (rateLimitTypes.size != rateLimitTypes.toSet().size) {
+            errors += "plugin artifact '$expectedId' registers a rate limit provider type more than once"
+        }
+        rateLimitTypes.filterNot(ID::matches).forEach {
+            errors += "plugin artifact '$expectedId' returned an invalid rate limit provider type"
+        }
+        val keyManagementTypes = provider.keyManagementProviderFactories.map { it.type }
+        if (keyManagementTypes.toSet() != descriptor.keyManagementProviderTypes) {
+            errors += "plugin artifact '$expectedId' descriptor keyManagementProviderTypes do not match its factories"
+        }
+        if (keyManagementTypes.size != keyManagementTypes.toSet().size) {
+            errors += "plugin artifact '$expectedId' registers a key-management provider type more than once"
+        }
+        keyManagementTypes.filterNot(ID::matches).forEach {
+            errors += "plugin artifact '$expectedId' returned an invalid key-management provider type"
         }
     }
 
