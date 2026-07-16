@@ -67,7 +67,7 @@ hop. It is admission middleware inside the API process.
 <dependency>
   <groupId>io.github.ghostcode94.gateway</groupId>
   <artifactId>gateway-embedded-ktor16</artifactId>
-  <version>0.1.1</version>
+  <version>0.1.2</version>
 </dependency>
 ```
 
@@ -188,10 +188,11 @@ routes:
 
 ### Embedded Session Plugin Setup
 
-The gateway does not own sessions.
-
-If you want browser session auth, provide a session auth plugin and configure it
-as an auth provider. The plugin can talk to your session-management system.
+The gateway core does not store sessions or know any Redis schema. If you want
+browser session auth, provide a session plugin and configure it as an auth
+provider. A plugin may also expose optional `SessionOperations` so the host API
+can ask the same plugin to issue, clear, expire, or subject-revoke sessions
+without linking to that plugin's storage implementation.
 
 Example shape:
 
@@ -199,24 +200,34 @@ Example shape:
 plugins:
   directory: /app/plugins
   artifacts:
-    - id: session-auth
-      file: session-gateway-plugin.jar
+    - id: dual-session-auth
+      file: dual-session-gateway-plugin-0.2.2-plugin.jar
       sha256: "replace-with-real-sha256"
-      sourceUrl: https://packages.example.com/session-gateway-plugin.jar
+      sourceUrl: https://packages.example.com/dual-session-gateway-plugin-0.2.2-plugin.jar
 
 auth:
   providers:
     browser-session:
       type: dual-session
       options:
-        host: session-manager
-        port: "80"
-        tls: "false"
-        deadlineMillis: "1500"
+        redisUrlRef: env://SESSION_REDIS_URL
+        redisCommandTimeoutMillis: "1500"
+        redisKeyPrefix: "sessions:"
+        namespace: example
+        tenantId: default
+        expectedIssuer: example-api
+        sessionTtlSeconds: "3600"
+        csrfTtlSeconds: "3600"
         cookieName: auth_session_cookie
         csrfCookieName: csrf_token
         csrfHeaderName: X-CSRF-Token
         csrfEnabled: "true"
+        sessionCookieDomain: ""
+        csrfCookieDomain: example.com
+        legacySessionCookieDomains: ""
+        cookieSecure: "true"
+        cookieSameSite: lax
+        cookiePath: /
 ```
 
 Then protected routes use:
@@ -230,9 +241,11 @@ policies:
 This is how the model stays modular:
 
 - the gateway loads the plugin;
-- the plugin validates the request;
-- the session manager remains the source of truth for sessions;
-- the API can still do its own defense-in-depth checks.
+- the plugin validates protected requests;
+- the plugin-owned session operations handle login/logout/revocation if exposed;
+- the session-management project remains the source of truth for session
+  storage and cookie policy;
+- the API uses the gateway SPI, not Redis or plugin internals.
 
 ## Run It Standalone
 
@@ -334,8 +347,8 @@ Use standalone mode when:
   running inside your API process.
 - Embedded mode does not proxy to your API. Your API is already handling the
   request.
-- The session plugin does not replace the session-management service. The
-  session manager is still needed if your plugin validates sessions against it.
+- The embedded gateway JAR is not a session store by itself. If a plugin uses
+  Redis, Redis remains the authoritative store and the plugin owns that adapter.
 - The gateway does not remove domain authorization. Your API still decides
   whether an authenticated user can perform a product action.
 - "Works with any API" is true for standalone mode today. Embedded mode is

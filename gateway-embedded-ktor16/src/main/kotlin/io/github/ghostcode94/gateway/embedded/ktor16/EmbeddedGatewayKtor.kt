@@ -9,6 +9,11 @@ import io.github.ghostcode94.gateway.core.ResolvedRoute
 import io.github.ghostcode94.gateway.spi.AuthenticationResult
 import io.github.ghostcode94.gateway.spi.Identity
 import io.github.ghostcode94.gateway.spi.RequestMetadata
+import io.github.ghostcode94.gateway.spi.SessionClearRequest
+import io.github.ghostcode94.gateway.spi.SessionClearResult
+import io.github.ghostcode94.gateway.spi.SessionIssueRequest
+import io.github.ghostcode94.gateway.spi.SessionIssueResult
+import io.github.ghostcode94.gateway.spi.SessionOperations
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
@@ -39,6 +44,37 @@ fun ApplicationCall.embeddedGatewayAdmitted(): Boolean =
 fun ApplicationCall.embeddedGatewayIdentity(): Identity? =
     attributes.getOrNull(EmbeddedGatewayIdentityKey)
 
+suspend fun ApplicationCall.issueEmbeddedGatewaySession(
+    operations: SessionOperations,
+    identity: Identity,
+): SessionIssueResult {
+    val result = operations.issue(
+        SessionIssueRequest(
+            identity = identity,
+            cookieHeaders = sessionCookieHeaders(),
+        ),
+    )
+    if (result is SessionIssueResult.Issued) appendSetCookieHeaders(result.setCookieHeaders)
+    return result
+}
+
+suspend fun ApplicationCall.clearEmbeddedGatewaySession(
+    operations: SessionOperations,
+): SessionClearResult {
+    val result = operations.clear(SessionClearRequest(cookieHeaders = sessionCookieHeaders()))
+    when (result) {
+        is SessionClearResult.Cleared -> appendSetCookieHeaders(result.setCookieHeaders)
+        is SessionClearResult.InvalidCredential -> appendSetCookieHeaders(result.setCookieHeaders)
+        is SessionClearResult.Missing -> appendSetCookieHeaders(result.setCookieHeaders)
+        is SessionClearResult.Unavailable -> Unit
+    }
+    return result
+}
+
+fun ApplicationCall.expireEmbeddedGatewaySessionCookies(operations: SessionOperations) {
+    appendSetCookieHeaders(operations.expireCookies())
+}
+
 fun Application.installEmbeddedGateway(
     runtime: EmbeddedGatewayRuntime,
     originExtractor: EmbeddedRequestOriginExtractor = Http1EmbeddedRequestOriginExtractor,
@@ -67,6 +103,15 @@ fun Application.installEmbeddedGateway(
                 return@intercept
             }
         }
+    }
+}
+
+private fun ApplicationCall.sessionCookieHeaders(): List<String> =
+    request.headers.getAll(HttpHeaders.Cookie).orEmpty()
+
+private fun ApplicationCall.appendSetCookieHeaders(headers: List<String>) {
+    headers.forEach { header ->
+        response.headers.append(HttpHeaders.SetCookie, header, safeOnly = false)
     }
 }
 

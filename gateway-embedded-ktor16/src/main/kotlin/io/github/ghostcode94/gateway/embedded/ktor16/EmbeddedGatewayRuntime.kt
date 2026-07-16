@@ -18,6 +18,7 @@ import io.github.ghostcode94.gateway.core.RouteTable
 import io.github.ghostcode94.gateway.spi.GatewayPluginProvider
 import io.github.ghostcode94.gateway.spi.GatewaySpi
 import io.github.ghostcode94.gateway.spi.SecretResolver
+import io.github.ghostcode94.gateway.spi.SessionOperations
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -36,6 +37,16 @@ class EmbeddedGatewayRuntime private constructor(
         pluginProviders.asReversed().forEach { provider -> runCatching { provider.close() } }
         loadedPlugins?.close()
     }
+
+    fun sessionOperations(providerId: String): SessionOperations =
+        components.sessionOperations[providerId]
+            ?: throw IllegalArgumentException("session operations '$providerId' are not configured")
+
+    fun sessionOperationsOrNull(providerId: String): SessionOperations? =
+        components.sessionOperations[providerId]
+
+    fun authenticationProviderOptions(providerId: String): Map<String, String>? =
+        config.auth.providers[providerId]?.options?.toMap()
 
     companion object {
         fun fromConfigFile(

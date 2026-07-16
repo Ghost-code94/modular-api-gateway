@@ -8,9 +8,11 @@ import io.github.ghostcode94.gateway.spi.AuthenticationProviderFactory
 import io.github.ghostcode94.gateway.spi.HealthContributor
 import io.github.ghostcode94.gateway.spi.SecretReference
 import io.github.ghostcode94.gateway.spi.SecretResolver
+import io.github.ghostcode94.gateway.spi.SessionOperations
 
 class GatewayComponents private constructor(
     val authenticationProviders: Map<String, AuthenticationProviderBinding>,
+    val sessionOperations: Map<String, SessionOperations>,
     val upstreamRequestHeaders: Map<String, Map<String, CharArray>>,
     val healthRegistry: HealthRegistry,
     private val closeables: List<AutoCloseable>,
@@ -63,6 +65,9 @@ class GatewayComponents private constructor(
             }
 
             val healthContributors = moduleHealthContributors + providers.values.flatMap { it.healthContributors }
+            val sessionOperations = providers
+                .mapNotNull { (id, binding) -> binding.sessionOperations?.let { id to it } }
+                .toMap()
             healthContributors
                 .groupingBy { it.id }
                 .eachCount()
@@ -99,6 +104,7 @@ class GatewayComponents private constructor(
             }
             return GatewayComponents(
                 authenticationProviders = providers.toMap(),
+                sessionOperations = sessionOperations,
                 upstreamRequestHeaders = upstreamRequestHeaders,
                 healthRegistry = HealthRegistry(healthContributors.toList()),
                 closeables = closeables.toList(),

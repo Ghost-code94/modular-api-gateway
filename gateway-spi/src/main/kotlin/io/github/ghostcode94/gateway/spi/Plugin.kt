@@ -1,7 +1,7 @@
 package io.github.ghostcode94.gateway.spi
 
 object GatewaySpi {
-    const val VERSION: Int = 1
+    const val VERSION: Int = 2
 }
 
 data class PluginDescriptor(
@@ -54,6 +54,7 @@ data class AuthenticationProviderBinding(
     val challenge: String? = null,
     val credentialDisposition: CredentialDisposition = CredentialDisposition(),
     val healthContributors: Collection<HealthContributor> = emptyList(),
+    val sessionOperations: SessionOperations? = null,
     val closeable: AutoCloseable? = null,
 )
 
