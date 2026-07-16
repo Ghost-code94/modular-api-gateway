@@ -1,108 +1,157 @@
 # Modular API Gateway
 
-Modular API Gateway is a domain-neutral JVM reverse proxy with explicit route access policies and small, framework-independent service provider interfaces (SPIs). It is being extracted from lessons learned in `ghostcache-api`, but it contains no GhostCache business routes, database models, tenant assumptions, or product-specific authorization.
+This project is a reusable API gateway for JVM services.
 
-> [!IMPORTANT]
-> This repository is pre-release software. The current runtime supports exact-host routing, path-prefix HTTP and explicitly enabled WebSocket proxying, anonymous routes, API-key authentication, integrity-pinned runtime authentication plugins, strict YAML configuration, health endpoints, request IDs, and defensive header forwarding. Authorization and rate limiting remain contract-only capabilities.
+The simple idea:
 
-## Why this repository exists
+- You describe your public routes in YAML.
+- You decide which routes are anonymous and which routes need auth.
+- Auth can come from built-in API keys or from a downloadable plugin.
+- Your actual API keeps its own business logic, database logic, and domain security.
 
-An API gateway should decide where a request goes and which reusable edge policies apply. Domain workflows belong in upstream services. This separation keeps the gateway deployable by developers whose domains, identity providers, session stores, and security requirements differ from GhostCache.
+The gateway can be used in two ways:
 
-The project therefore follows four rules:
+1. Embedded JAR inside your API process.
+2. Standalone JAR running as its own reverse proxy.
 
-- Configuration must make route exposure explicit. There is no implicit anonymous default.
-- Core contracts must not depend on Ktor, a database, or a particular cloud.
-- Product-specific claims and authorization rules stay outside the gateway core.
-- A feature is documented as current only when the executable invokes it.
+Embedded mode is the main path proven in `ghostcache-api`. It lets the API use
+gateway policy without running a separate gateway machine or container.
 
-See [Architecture](docs/architecture.md) and [ADR 0001](docs/adr/0001-gateway-scope.md) for the boundary.
+## What This Is
 
-## Current status
+This repo is not a GhostCache-specific API. It has no GhostCache routes,
+database models, tenants, or product rules.
 
-| Capability | Status |
-| --- | --- |
-| Exact hostname, HTTP method, and segment-aware path-prefix matching | Implemented |
-| Longest matching path prefix | Implemented |
-| Static HTTP/HTTPS upstreams, bounded request buffering, and streaming proxy responses | Implemented |
-| Explicit GET-only WebSocket upstreams with pre-upgrade auth, exact origin allowlists, and bounded connection/frame relaying | Implemented |
-| Anonymous access and environment-backed API keys | Implemented |
-| Provider-specific header/cookie stripping, forwarded-header rebuilding, request IDs | Implemented |
-| Pinned local or bounded HTTPS plugin acquisition and `ServiceLoader` discovery | Implemented |
-| Plugin provider validation, lifecycle, health, and generic identity context | Implemented |
-| Per-route secret-backed upstream request headers with inbound spoof stripping | Implemented |
-| Management-host-restricted liveness and readiness endpoints | Implemented; plugins may contribute readiness checks |
-| Custom `SecretResolver` and `HttpClient` injection in embedded use | Implemented |
-| Ktor 3.5 embedded admission runtime for in-process API use | Implemented |
-| Fixed trusted-ingress public scheme and strict single client-IP source | Implemented; requires listener network restriction |
-| Authorization and rate-limit contracts | Contract only |
-| Provider-specific authentication protocols | Supplied by optional plugins, not gateway core |
-| TLS termination, proxy-chain/CIDR evaluation, dynamic discovery, hot reload | Not implemented |
-| Stock listener protocol | Plaintext HTTP/1; HTTP/2 and h2c explicitly disabled |
+It is a general gateway shell that can be configured by another developer for
+their own domain.
 
-The detailed delivery sequence is in the [Roadmap](docs/roadmap.md).
+It currently supports:
 
-## Repository layout
+- exact host matching;
+- path-prefix and HTTP method matching;
+- anonymous routes;
+- API-key auth;
+- downloadable auth plugins pinned by SHA-256;
+- session-auth plugins when the developer provides one;
+- WebSocket admission and proxying where enabled;
+- request IDs and defensive header handling;
+- liveness and readiness endpoints;
+- embedded Ktor 3.5 admission middleware;
+- standalone Ktor/Netty reverse proxy mode.
 
-| Module | Responsibility |
-| --- | --- |
-| `gateway-spi` | Framework-neutral auth, identity, provider factory, plugin lifecycle, health, rate-limit, and secret contracts |
-| `gateway-config` | Strict YAML model plus structural and post-discovery provider validation |
-| `gateway-core` | Route resolution, API-key provider, pinned plugin loading, environment secrets, and health aggregation |
-| `gateway-runtime-ktor` | Ktor request pipeline, identity context, and reverse proxy adapter |
-| `gateway-embedded-ktor16` | Ktor 3.5 admission middleware for applications that want gateway policy in-process; artifact name retained for compatibility |
-| `gateway-app` | Plugin-aware Netty launcher and executable shaded JAR |
+Authorization and rate limiting are still contract-level extension points. The
+gateway defines where those belong, but it does not yet ship a full stock
+authorization or rate-limit engine.
 
-## Runtime function map
+## Use It As An Embedded JAR
 
-- `gateway-app` runs the standalone edge service: it accepts plaintext HTTP/1, matches exact hosts plus method/path prefixes, optionally authenticates, strips provider credentials unless configured otherwise, injects configured upstream service headers, and proxies HTTP or explicit WebSocket routes.
-- `gateway-embedded-ktor16` runs the same route and authentication policy inside an existing Ktor 3.5 application. It admits or rejects requests and attaches generic gateway identity metadata, but it does not open upstream proxy connections or inject upstream headers.
-- `gateway-core` owns route resolution, plugin acquisition, plugin lifecycle, API-key authentication, secret resolution, credential stripping metadata, and readiness aggregation.
-- `gateway-spi` is the only contract that external authentication plugins compile against. Provider-specific credentials, session stores, remote clients, caching, proof checks, and health probes belong to the plugin and its backing service.
+Use embedded mode when your API already owns the HTTP server and you want the
+gateway to run inside that same JVM.
 
-## Requirements
+In this mode:
 
-- JDK 21
-- The included Maven wrapper, or Maven 3.9 or newer
+- your API starts normally;
+- the gateway loads its YAML config and plugins during API startup;
+- every request is checked before your normal route handlers run;
+- invalid hosts, unknown routes, bad methods, bad WebSocket origins, too-large
+  bodies, and failed auth are rejected before domain code;
+- valid requests continue into your API routes;
+- the gateway attaches generic identity metadata to the Ktor call.
 
-## Build and test
+Embedded mode does not proxy to an upstream service. There is no second network
+hop. It is admission middleware inside the API process.
 
-```bash
-./mvnw verify
+### Add The Dependency
+
+```xml
+<dependency>
+  <groupId>io.github.ghostcode94.gateway</groupId>
+  <artifactId>gateway-embedded-ktor16</artifactId>
+  <version>0.1.1</version>
+</dependency>
 ```
 
-The executable JAR is produced at:
+The artifact name still says `ktor16` for compatibility, but the current module
+is built and tested against Ktor `3.5.1`.
 
-```text
-gateway-app/target/modular-api-gateway.jar
+Your API must be able to resolve this artifact from somewhere: local Maven
+(`./mvnw install`), GitHub Packages, AWS CodeArtifact, or another Maven
+repository you control.
+
+### Install It In Ktor
+
+Install the gateway before your normal routes:
+
+```kotlin
+import io.github.ghostcode94.gateway.embedded.ktor16.EmbeddedGatewayRuntime
+import io.github.ghostcode94.gateway.embedded.ktor16.installEmbeddedGateway
+import java.nio.file.Path
+
+fun Application.module() {
+    val runtime = EmbeddedGatewayRuntime.fromConfigFile(
+        Path.of(System.getenv("GATEWAY_CONFIG") ?: "/etc/my-api/gateway.yaml")
+    )
+
+    installEmbeddedGateway(runtime)
+
+    // Your normal routes go after the gateway install.
+    configureRoutes()
+}
 ```
 
-The embeddable Ktor 3.5 library JAR is produced at:
+If a plugin must reuse classes that already exist in your API, pass reviewed
+package prefixes:
 
-```text
-gateway-embedded-ktor16/target/gateway-embedded-ktor16-0.1.1.jar
+```kotlin
+val runtime = EmbeddedGatewayRuntime.fromConfigFile(
+    Path.of("/etc/my-api/gateway.yaml"),
+    parentFirstPackagePrefixes = setOf("com.example.session.")
+)
 ```
 
-The binary includes `META-INF/LICENSE`, the merged project/dependency `META-INF/NOTICE`, and a generated `META-INF/THIRD-PARTY-NOTICES.txt`. The container also exposes the license and notice files under `/app`.
+Do this only for plugin APIs you control. The default keeps plugins isolated.
 
-## Minimal configuration
+### Read Gateway Metadata In A Route
 
-Create a local YAML file outside version control:
+Most routes do not need to read this directly. The request already passed or
+failed before your handler runs.
+
+When needed:
+
+```kotlin
+import io.github.ghostcode94.gateway.embedded.ktor16.embeddedGatewayAdmitted
+import io.github.ghostcode94.gateway.embedded.ktor16.embeddedGatewayIdentity
+
+get("/api/me") {
+    val admitted = call.embeddedGatewayAdmitted()
+    val identity = call.embeddedGatewayIdentity()
+
+    // Use identity as edge-auth metadata only.
+    // Keep domain authorization in your API.
+}
+```
+
+### Embedded Config Example
+
+`upstream.url` is still required because the same config model is shared with
+standalone mode. In embedded mode it is not used to open a proxy connection.
 
 ```yaml
 version: 1
+
 service:
-  name: example-gateway
-  environment: local
+  name: my-api-edge
+  environment: production
 
 server:
   host: 0.0.0.0
   port: 8080
+  externalScheme: https
 
 management:
   livePath: /live
   readyPath: /ready
-  hosts: [localhost, 127.0.0.1]
+  hosts: [localhost, 127.0.0.1, my-api]
 
 auth:
   providers:
@@ -110,19 +159,128 @@ auth:
       type: api-key
       options:
         header: X-API-Key
-        secretRef: env://EXAMPLE_API_KEY
-        subject: local-client
-        scopes: echo:read,echo:write
+        secretRef: env://INTERNAL_API_KEY
+        subject: internal-client
+        scopes: api:read,api:write
 
 routes:
-  - id: echo-api
+  - id: public-login
     match:
-      hosts: [api.localhost]
+      hosts: [api.example.com]
+      pathPrefix: /api/login
+      methods: [POST]
+    upstream:
+      url: http://127.0.0.1:8080
+    policies:
+      auth: anonymous
+
+  - id: protected-api
+    match:
+      hosts: [api.example.com]
+      pathPrefix: /api
+      methods: [GET, HEAD, POST, PUT, PATCH, DELETE]
+    upstream:
+      url: http://127.0.0.1:8080
+    policies:
+      auth: internal-client
+      forwardCredential: false
+```
+
+### Embedded Session Plugin Setup
+
+The gateway does not own sessions.
+
+If you want browser session auth, provide a session auth plugin and configure it
+as an auth provider. The plugin can talk to your session-management system.
+
+Example shape:
+
+```yaml
+plugins:
+  directory: /app/plugins
+  artifacts:
+    - id: session-auth
+      file: session-gateway-plugin.jar
+      sha256: "replace-with-real-sha256"
+      sourceUrl: https://packages.example.com/session-gateway-plugin.jar
+
+auth:
+  providers:
+    browser-session:
+      type: dual-session
+      options:
+        host: session-manager
+        port: "80"
+        tls: "false"
+        deadlineMillis: "1500"
+        cookieName: auth_session_cookie
+        csrfCookieName: csrf_token
+        csrfHeaderName: X-CSRF-Token
+        csrfEnabled: "true"
+```
+
+Then protected routes use:
+
+```yaml
+policies:
+  auth: browser-session
+  forwardCredential: true
+```
+
+This is how the model stays modular:
+
+- the gateway loads the plugin;
+- the plugin validates the request;
+- the session manager remains the source of truth for sessions;
+- the API can still do its own defense-in-depth checks.
+
+## Run It Standalone
+
+Use standalone mode when you want a separate gateway process in front of one or
+more upstream APIs.
+
+In this mode:
+
+- the gateway listens on its own port;
+- it matches the incoming host, method, and path;
+- it authenticates when configured;
+- it strips or forwards credentials based on route policy;
+- it proxies the request to `upstream.url`;
+- it can proxy explicitly enabled WebSocket routes.
+
+Build it:
+
+```bash
+./mvnw verify
+```
+
+Run it:
+
+```bash
+export INTERNAL_API_KEY='replace-with-a-random-secret'
+java -jar gateway-app/target/modular-api-gateway.jar \
+  --config=/absolute/path/to/gateway.yaml
+```
+
+You can also set:
+
+```bash
+export GATEWAY_CONFIG=/absolute/path/to/gateway.yaml
+java -jar gateway-app/target/modular-api-gateway.jar
+```
+
+Example standalone route:
+
+```yaml
+routes:
+  - id: protected-api
+    match:
+      hosts: [api.example.com]
       pathPrefix: /api
       methods: [GET, POST]
     upstream:
       url: http://127.0.0.1:9000
-      stripPrefix: true
+      stripPrefix: false
       connectTimeoutMillis: 3000
       requestTimeoutMillis: 30000
     policies:
@@ -130,42 +288,91 @@ routes:
       forwardCredential: false
 ```
 
-Start the gateway:
+Call it locally with a matching host:
 
 ```bash
-export EXAMPLE_API_KEY='replace-with-a-random-secret'
-java -jar gateway-app/target/modular-api-gateway.jar --config=/absolute/path/to/gateway.yaml
-```
-
-Then call it with a matching `Host` header:
-
-```bash
-curl --resolve api.localhost:8080:127.0.0.1 \
+curl --resolve api.example.com:8080:127.0.0.1 \
   -H 'X-API-Key: replace-with-a-random-secret' \
-  http://api.localhost:8080/api/example
+  http://api.example.com:8080/api/example
 ```
 
-Configuration is validated before the server binds. Unknown YAML properties, invalid hosts, unsupported methods, unresolved secret references, and routes referencing missing auth providers stop startup. See [Configuration](docs/configuration.md) for all fields and current limitations.
+## Which Mode Should You Choose?
 
-## Documentation
+Use embedded mode when:
 
-- [Architecture](docs/architecture.md)
-- [Origin extraction audit](docs/origin-extraction-audit.md)
-- [Configuration reference](docs/configuration.md)
+- your API is a Ktor 3.5 JVM app;
+- you do not want another gateway container or machine;
+- you want route/auth policy before API handlers run;
+- you want the same deployment unit as the API;
+- you accept that this mode is admission middleware, not a proxy.
+
+Use standalone mode when:
+
+- your upstream API is not Ktor;
+- you want one gateway in front of multiple services;
+- you want the gateway to be a real network reverse proxy;
+- you want to scale or deploy the gateway separately from the API.
+
+## Advantages
+
+- Public and domain-neutral: developers bring their own domain, routes, auth,
+  session system, and security rules.
+- Proven embedded path: the embedded gateway has been integrated into
+  `ghostcache-api` and works as an API-local policy layer.
+- No forced session coupling: sessions are plugin-owned, not gateway-owned.
+- Safer plugin loading: plugin artifacts can be downloaded and pinned by
+  SHA-256.
+- Explicit routes: unknown routes do not become public by accident.
+- One config model: the same route/auth config shape works for embedded and
+  standalone use.
+- Extensible SPI: auth providers and health checks can be added without putting
+  product-specific code in the gateway core.
+
+## Wrong Assumptions To Avoid
+
+- "Embedded JAR" does not mean a separate gateway process. It means a library
+  running inside your API process.
+- Embedded mode does not proxy to your API. Your API is already handling the
+  request.
+- The session plugin does not replace the session-management service. The
+  session manager is still needed if your plugin validates sessions against it.
+- The gateway does not remove domain authorization. Your API still decides
+  whether an authenticated user can perform a product action.
+- "Works with any API" is true for standalone mode today. Embedded mode is
+  currently Ktor 3.5-specific. Other frameworks need their own adapter or should
+  sit behind the standalone gateway.
+- `forwardCredential: true` is not automatically safer. Use it only when the
+  upstream API intentionally needs the original credential.
+- A public repo is safe only if configs stay example-only. Do not commit real
+  secrets, real plugin SHA placeholders pretending to be verified digests, or
+  private package URLs that should not be public.
+
+## Repository Layout
+
+| Module | What it does |
+| --- | --- |
+| `gateway-spi` | Interfaces for auth plugins, identity, health checks, and secrets |
+| `gateway-config` | YAML config model and validation |
+| `gateway-core` | Route matching, plugin loading, API-key auth, secrets, health |
+| `gateway-runtime-ktor` | Standalone Ktor reverse-proxy runtime |
+| `gateway-embedded-ktor16` | Embedded Ktor 3.5 admission middleware |
+| `gateway-app` | Executable standalone gateway JAR |
+
+## More Docs
+
 - [Embedded Ktor runtime](docs/embedded-ktor16.md)
+- [Configuration reference](docs/configuration.md)
+- [Plugin authoring](docs/plugin-authoring.md)
+- [Session architecture](docs/session-architecture.md)
 - [Security model](docs/security-model.md)
-- [Plugin and SPI authoring](docs/plugin-authoring.md)
-- [External session authority integration](docs/session-architecture.md)
-- [Session integration migration](docs/session-migration-from-dual-key.md)
+- [Architecture](docs/architecture.md)
 - [Roadmap](docs/roadmap.md)
-- [Architecture decision records](docs/adr/)
 
-## External authentication boundary
+## Project Status
 
-The gateway has no session record, store, cookie-policy, issuance, rotation, revocation, or proof model. An external authentication system can publish a separately distributed plugin that implements the generic gateway SPI and talks to its own authoritative service. The gateway loads that plugin only when its JAR is explicitly configured and SHA-256 pinned; a route uses it only when `policies.auth` names one of its configured providers.
+This is pre-release software. Treat public APIs and configuration as stabilizing,
+not final. Use the docs and tests in this repo as the source of truth before
+using it in another production API.
 
-This keeps provider licensing and lifecycle separate from the Apache-2.0 gateway. In particular, a GPL-licensed session project and plugin are not compiled into or redistributed with the gateway. See [External session authority integration](docs/session-architecture.md), [ADR 0003](docs/adr/0003-session-code-provenance.md), and [ADR 0004](docs/adr/0004-read-only-session-auth.md).
-
-## Public project policy
-
-Contributions are welcome under the [Apache License 2.0](LICENSE). Review [CONTRIBUTING.md](CONTRIBUTING.md), the [Code of Conduct](CODE_OF_CONDUCT.md), and [SECURITY.md](SECURITY.md) before opening a change. Security vulnerabilities should not be filed as public issues.
+Contributions are welcome under the [Apache License 2.0](LICENSE). Security
+issues should be reported through [SECURITY.md](SECURITY.md), not public issues.
