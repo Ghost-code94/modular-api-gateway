@@ -4,7 +4,7 @@ Plugins add authentication providers without adding provider-specific code or de
 
 ## Compatibility contract
 
-Plugins compile against `io.github.ghostcode94.gateway:gateway-spi:0.1.4` and expose one `GatewayPluginProvider` through Java `ServiceLoader`:
+Plugins compile against `io.github.ghostcode94.gateway:gateway-spi:0.1.5` and expose one `GatewayPluginProvider` through Java `ServiceLoader`:
 
 ```text
 META-INF/services/io.github.ghostcode94.gateway.spi.GatewayPluginProvider

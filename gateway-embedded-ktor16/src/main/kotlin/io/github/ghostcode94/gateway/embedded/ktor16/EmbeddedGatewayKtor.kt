@@ -205,9 +205,15 @@ internal suspend fun admitEmbeddedGatewayRequest(
             is AuthenticationResult.Authenticated -> {
                 call.attributes.put(EmbeddedGatewayIdentityKey, result.identity)
             }
-            AuthenticationResult.MissingCredentials,
-            AuthenticationResult.InvalidCredentials,
-            -> {
+            AuthenticationResult.MissingCredentials -> {
+                provider.challenge?.let { challenge ->
+                    call.appendResponseHeaderIfMutable(HttpHeaders.WWWAuthenticate, challenge)
+                }
+                call.respondGatewayError(HttpStatusCode.Unauthorized, "authentication_required")
+                return EmbeddedGatewayDecision.Stop
+            }
+            AuthenticationResult.InvalidCredentials -> {
+                provider.sessionOperations?.let { call.expireEmbeddedGatewaySessionCookies(it) }
                 provider.challenge?.let { challenge ->
                     call.appendResponseHeaderIfMutable(HttpHeaders.WWWAuthenticate, challenge)
                 }

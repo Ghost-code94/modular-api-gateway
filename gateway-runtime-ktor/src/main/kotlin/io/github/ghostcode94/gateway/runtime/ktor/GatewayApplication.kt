@@ -6,6 +6,7 @@ import io.github.ghostcode94.gateway.config.PathCanonicalizer
 import io.github.ghostcode94.gateway.config.RawQueryValidator
 import io.github.ghostcode94.gateway.config.NormalizedAuthority
 import io.github.ghostcode94.gateway.config.WebSocketOriginNormalizer
+import io.github.ghostcode94.gateway.spi.AuthenticationProviderBinding
 import io.github.ghostcode94.gateway.spi.AuthenticationResult
 import io.github.ghostcode94.gateway.spi.CredentialDisposition
 import io.github.ghostcode94.gateway.spi.Identity
@@ -337,9 +338,15 @@ internal suspend fun admitGatewayRequest(
             call.toRequestMetadata(path, authority, clientAddress),
         )) {
             is AuthenticationResult.Authenticated -> call.attributes.put(GatewayIdentityKey, result.identity)
-            AuthenticationResult.MissingCredentials,
-            AuthenticationResult.InvalidCredentials,
-            -> {
+            AuthenticationResult.MissingCredentials -> {
+                provider.challenge?.let { challenge ->
+                    call.response.headers.append(HttpHeaders.WWWAuthenticate, challenge)
+                }
+                call.respondError(HttpStatusCode.Unauthorized, "authentication_required")
+                return GatewayAdmissionResult(null, routeId, path)
+            }
+            AuthenticationResult.InvalidCredentials -> {
+                call.expireProviderCookies(provider)
                 provider.challenge?.let { challenge ->
                     call.response.headers.append(HttpHeaders.WWWAuthenticate, challenge)
                 }
@@ -362,6 +369,12 @@ internal suspend fun admitGatewayRequest(
         routeId = routeId,
         logPath = path,
     )
+}
+
+private fun ApplicationCall.expireProviderCookies(provider: AuthenticationProviderBinding) {
+    provider.sessionOperations?.expireCookies().orEmpty().forEach { header ->
+        response.headers.append(HttpHeaders.SetCookie, header, safeOnly = false)
+    }
 }
 
 private suspend fun forward(
