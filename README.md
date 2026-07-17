@@ -1,71 +1,79 @@
 # Modular API Gateway
 
-This project is a reusable API gateway for JVM services.
+Modular API Gateway is a configurable edge policy layer for JVM services. It
+turns a YAML route table plus a small plugin SPI into a gateway that can run
+inside a Ktor application or as a standalone reverse proxy.
 
-The simple idea:
+Use it to:
 
-- You describe your public routes in YAML.
-- You decide which routes are anonymous and which routes need auth.
-- Auth can come from built-in API keys or from a downloadable plugin.
-- Your actual API keeps its own business logic, database logic, and domain security.
+- make public routes explicit by host, path prefix, and HTTP method;
+- reject unknown hosts, routes, methods, unsafe paths, and oversized requests;
+- authenticate with built-in API keys or checksum-pinned plugins;
+- load plugin-owned session, rate-limit, and key-management providers;
+- protect WebSocket upgrades with the same host, route, origin, and auth model;
+- expose liveness/readiness checks that include active plugin health;
+- keep route/security policy in configuration instead of scattering it across
+  handlers.
 
-The gateway can be used in two ways:
+The gateway is domain-neutral. Developers bring their own routes, upstreams,
+identity system, session authority, stores, secrets, deployment platform, and
+authorization rules.
 
-1. Embedded JAR inside your API process.
-2. Standalone JAR running as its own reverse proxy.
+## Runtime Modes
 
-Embedded mode is the main path proven in `ghostcache-api`. It lets the API use
-gateway policy without running a separate gateway machine or container.
+The same configuration model supports two runtimes.
 
-## What This Is
+| Mode | Use When | What It Does |
+| --- | --- | --- |
+| Embedded JAR | Your service is a Ktor 3.5 JVM app | Installs as in-process admission middleware before your routes |
+| Standalone JAR | Your upstream can be any HTTP service | Runs as a separate Ktor/Netty reverse proxy and forwards to `upstream.url` |
 
-This repo is not a GhostCache-specific API. It has no GhostCache routes,
-database models, tenants, or product rules.
+Embedded mode avoids a second network hop. Standalone mode gives you a real
+gateway process that can sit in front of one or more upstream services.
 
-It is a general gateway shell that can be configured by another developer for
-their own domain.
+## Current Capabilities
 
-It currently supports:
+- Strict YAML configuration loading and validation.
+- Exact host matching.
+- Canonical path-prefix matching.
+- HTTP method allowlists per route.
+- Anonymous routes and protected routes.
+- Built-in `api-key` auth provider.
+- External auth providers through `ServiceLoader` plugins.
+- SHA-256-pinned plugin artifacts with optional runtime download.
+- Plugin lifecycle, startup validation, readiness, and shutdown.
+- Optional plugin-owned rate-limit providers exposed to embedded hosts.
+- Optional plugin-owned key-management providers exposed to embedded hosts.
+- WebSocket admission and standalone proxy support for configured routes.
+- Defensive header stripping and request ID handling.
+- Liveness and readiness endpoints.
+- Ktor 3.5 embedded middleware.
+- Ktor/Netty standalone reverse proxy runtime.
 
-- exact host matching;
-- path-prefix and HTTP method matching;
-- anonymous routes;
-- API-key auth;
-- downloadable auth plugins pinned by SHA-256;
-- session-auth plugins when the developer provides one;
-- WebSocket admission and proxying where enabled;
-- plugin-provided rate-limit providers that embedded hosts can call through
-  the gateway SPI;
-- request IDs and defensive header handling;
-- liveness and readiness endpoints;
-- embedded Ktor 3.5 admission middleware;
-- standalone Ktor/Netty reverse proxy mode.
+Authorization, session storage, cookie policy, key storage, rate-limit storage,
+and product rules stay outside gateway core. The gateway supplies the routing,
+validation, plugin, and admission surface; provider-specific systems own their
+own semantics.
 
-Authorization and automatic per-route rate limiting are still contract-level
-extension points. The gateway defines where those belong, validates configured
-plugin providers, and exposes provider-backed `RateLimiter` instances to
-embedded hosts, but it does not yet ship a full stock authorization engine or
-automatic route-level rate-limit policy runner.
+## Embedded JAR
 
-## Use It As An Embedded JAR
+Use embedded mode when your API already owns the Ktor server and you want
+gateway policy to run before your handlers.
 
-Use embedded mode when your API already owns the HTTP server and you want the
-gateway to run inside that same JVM.
+In embedded mode:
 
-In this mode:
+- the host application starts normally;
+- the gateway loads YAML config and plugins during startup;
+- each request is admitted or rejected before route handlers run;
+- accepted requests continue into the host application's normal routes;
+- generic gateway identity metadata is attached to the Ktor call;
+- configured rate-limit and key-management providers are available through the
+  embedded runtime.
 
-- your API starts normally;
-- the gateway loads its YAML config and plugins during API startup;
-- every request is checked before your normal route handlers run;
-- invalid hosts, unknown routes, bad methods, bad WebSocket origins, too-large
-  bodies, and failed auth are rejected before domain code;
-- valid requests continue into your API routes;
-- the gateway attaches generic identity metadata to the Ktor call.
+Embedded mode does not proxy to the host application. It is middleware inside
+the same JVM process.
 
-Embedded mode does not proxy to an upstream service. There is no second network
-hop. It is admission middleware inside the API process.
-
-### Add The Dependency
+### Dependency
 
 ```xml
 <dependency>
@@ -75,16 +83,16 @@ hop. It is admission middleware inside the API process.
 </dependency>
 ```
 
-The artifact name still says `ktor16` for compatibility, but the current module
-is built and tested against Ktor `3.5.1`.
+The artifact name keeps `ktor16` for compatibility. The current embedded module
+targets Ktor `3.5.1`.
 
-Your API must be able to resolve this artifact from somewhere: local Maven
-(`./mvnw install`), GitHub Packages, AWS CodeArtifact, or another Maven
-repository you control.
+Publish or install the artifacts to a Maven repository available to your build:
+local Maven, GitHub Packages, AWS CodeArtifact, or another repository you
+control.
 
-### Install It In Ktor
+### Ktor Install
 
-Install the gateway before your normal routes:
+Install the gateway before your application routes:
 
 ```kotlin
 import io.github.ghostcode94.gateway.embedded.ktor16.EmbeddedGatewayRuntime
@@ -98,13 +106,12 @@ fun Application.module() {
 
     installEmbeddedGateway(runtime)
 
-    // Your normal routes go after the gateway install.
     configureRoutes()
 }
 ```
 
-If a plugin must reuse classes that already exist in your API, pass reviewed
-package prefixes:
+If a reviewed plugin must share classes from the host application, pass explicit
+parent-first package prefixes:
 
 ```kotlin
 val runtime = EmbeddedGatewayRuntime.fromConfigFile(
@@ -113,14 +120,15 @@ val runtime = EmbeddedGatewayRuntime.fromConfigFile(
 )
 ```
 
-Do this only for plugin APIs you control. The default keeps plugins isolated.
+Keep this list narrow. The default child-first plugin loading gives better
+isolation between the host and plugin dependencies.
 
-### Read Gateway Metadata In A Route
+### Route Metadata
 
-Most routes do not need to read this directly. The request already passed or
-failed before your handler runs.
+Most handlers do not need to inspect gateway metadata. A handler only runs after
+the request passed gateway admission.
 
-When needed:
+When a route needs generic identity information:
 
 ```kotlin
 import io.github.ghostcode94.gateway.embedded.ktor16.embeddedGatewayAdmitted
@@ -130,15 +138,14 @@ get("/api/me") {
     val admitted = call.embeddedGatewayAdmitted()
     val identity = call.embeddedGatewayIdentity()
 
-    // Use identity as edge-auth metadata only.
-    // Keep domain authorization in your API.
+    // Use this as edge-auth metadata. Keep domain authorization local.
 }
 ```
 
 ### Embedded Config Example
 
-`upstream.url` is still required because the same config model is shared with
-standalone mode. In embedded mode it is not used to open a proxy connection.
+`upstream.url` is still present because embedded and standalone modes share the
+same route model. Embedded mode does not open a proxy connection to that URL.
 
 ```yaml
 version: 1
@@ -190,103 +197,27 @@ routes:
       forwardCredential: false
 ```
 
-### Embedded Session Plugin Setup
-
-The gateway core does not store sessions or know any Redis schema. If you want
-browser session auth, provide a session plugin and configure it as an auth
-provider. A plugin may also expose optional `SessionOperations` so the host API
-can ask the same plugin to issue, clear, expire, or subject-revoke sessions
-without linking to that plugin's storage implementation.
-
-Example shape:
-
-```yaml
-plugins:
-  directory: /app/plugins
-  artifacts:
-    - id: dual-session-auth
-      file: dual-session-gateway-plugin-0.2.3-plugin.jar
-      sha256: "replace-with-real-sha256"
-      sourceUrl: https://packages.example.com/dual-session-gateway-plugin-0.2.3-plugin.jar
-
-auth:
-  providers:
-    browser-session:
-      type: dual-session
-      options:
-        redisUrlRef: env://SESSION_REDIS_URL
-        redisCommandTimeoutMillis: "1500"
-        redisKeyPrefix: "sessions:"
-        namespace: example
-        tenantId: default
-        expectedIssuer: example-api
-        sessionTtlSeconds: "3600"
-        csrfTtlSeconds: "3600"
-        cookieName: auth_session_cookie
-        csrfCookieName: csrf_token
-        csrfHeaderName: X-CSRF-Token
-        csrfEnabled: "true"
-        sessionCookieDomain: ""
-        csrfCookieDomain: example.com
-        legacySessionCookieDomains: ""
-        cookieSecure: "true"
-        cookieSameSite: lax
-        cookiePath: /
-
-rateLimit:
-  providers:
-    browser-rate-limit:
-      type: dual-session-redis-rate-limit
-      options:
-        redisUrlRef: env://SESSION_REDIS_URL
-        redisCommandTimeoutMillis: "1500"
-        redisKeyPrefix: "gateway:"
-```
-
-Embedded APIs can retrieve that configured provider with
-`runtime.rateLimiter("browser-rate-limit")` and make policy decisions in their
-own route code. Standalone mode starts and reports health for the configured
-provider, but automatic route-level rate-limit enforcement is not implemented
-yet.
-
-Then protected routes use:
-
-```yaml
-policies:
-  auth: browser-session
-  forwardCredential: true
-```
-
-This is how the model stays modular:
-
-- the gateway loads the plugin;
-- the plugin validates protected requests;
-- the plugin-owned session operations handle login/logout/revocation if exposed;
-- the session-management project remains the source of truth for session
-  storage and cookie policy;
-- the API uses the gateway SPI, not Redis or plugin internals.
-
-## Run It Standalone
+## Standalone JAR
 
 Use standalone mode when you want a separate gateway process in front of one or
-more upstream APIs.
+more upstream HTTP services.
 
-In this mode:
+In standalone mode:
 
 - the gateway listens on its own port;
-- it matches the incoming host, method, and path;
+- it matches incoming host, method, and path;
 - it authenticates when configured;
-- it strips or forwards credentials based on route policy;
-- it proxies the request to `upstream.url`;
-- it can proxy explicitly enabled WebSocket routes.
+- it strips or forwards credentials according to route policy;
+- it proxies accepted requests to `upstream.url`;
+- it supports explicitly configured WebSocket proxy routes.
 
-Build it:
+Build:
 
 ```bash
 ./mvnw verify
 ```
 
-Run it:
+Run with an argument:
 
 ```bash
 export INTERNAL_API_KEY='replace-with-a-random-secret'
@@ -294,7 +225,7 @@ java -jar gateway-app/target/modular-api-gateway.jar \
   --config=/absolute/path/to/gateway.yaml
 ```
 
-You can also set:
+Or with an environment variable:
 
 ```bash
 export GATEWAY_CONFIG=/absolute/path/to/gateway.yaml
@@ -328,64 +259,141 @@ curl --resolve api.example.com:8080:127.0.0.1 \
   http://api.example.com:8080/api/example
 ```
 
-## Which Mode Should You Choose?
+## Plugins
 
-Use embedded mode when:
+Plugins extend the gateway without adding provider-specific code to gateway
+core. A plugin can provide:
 
-- your API is a Ktor 3.5 JVM app;
-- you do not want another gateway container or machine;
-- you want route/auth policy before API handlers run;
-- you want the same deployment unit as the API;
-- you accept that this mode is admission middleware, not a proxy.
+- auth providers;
+- rate-limit providers;
+- key-management providers;
+- health contributors;
+- optional host-facing operations, such as session issue or revocation helpers.
 
-Use standalone mode when:
+Plugins are configured explicitly. Installing a plugin JAR does not change
+traffic by itself. A route or provider section must reference that plugin's
+provider type.
 
-- your upstream API is not Ktor;
+Plugin artifacts can be pinned by SHA-256:
+
+```yaml
+plugins:
+  directory: /app/plugins
+  artifacts:
+    - id: external-session-auth
+      file: external-session-auth-1.2.3-plugin.jar
+      sha256: "replace-with-real-sha256"
+      sourceUrl: https://packages.example.com/external-session-auth-1.2.3-plugin.jar
+```
+
+If `sourceUrl` is omitted, deployment is responsible for placing the JAR in the
+plugin directory. If `sourceUrl` is present and the file is missing, the gateway
+downloads it, verifies the digest, and fails startup on mismatch.
+
+### Session-Backed Auth Example
+
+Gateway core does not define sessions, Redis keys, cookies, CSRF algorithms, or
+revocation rules. A session plugin owns those details and translates request
+results to the generic gateway SPI.
+
+```yaml
+auth:
+  providers:
+    browser-session:
+      type: external-session
+      options:
+        redisUrlRef: env://SESSION_REDIS_URL
+        redisCommandTimeoutMillis: "1500"
+        redisKeyPrefix: "sessions:"
+        namespace: example
+        tenantId: default
+        expectedIssuer: example-api
+        sessionTtlSeconds: "3600"
+        csrfTtlSeconds: "3600"
+        cookieName: auth_session_cookie
+        csrfCookieName: csrf_token
+        csrfHeaderName: X-CSRF-Token
+        csrfEnabled: "true"
+        sessionCookieDomain: ""
+        csrfCookieDomain: example.com
+        legacySessionCookieDomains: ""
+        cookieSecure: "true"
+        cookieSameSite: lax
+        cookiePath: /
+
+rateLimit:
+  providers:
+    browser-rate-limit:
+      type: external-redis-rate-limit
+      options:
+        redisUrlRef: env://SESSION_REDIS_URL
+        redisCommandTimeoutMillis: "1500"
+        redisKeyPrefix: "gateway:"
+```
+
+Protected routes reference the configured provider:
+
+```yaml
+policies:
+  auth: browser-session
+  forwardCredential: true
+```
+
+Embedded applications can call `runtime.rateLimiter("browser-rate-limit")` and
+make local rate-limit decisions through the generic SPI. Standalone mode starts
+configured providers and includes their health, but automatic route-level
+rate-limit enforcement is still a roadmap item.
+
+## Choosing A Mode
+
+Choose embedded mode when:
+
+- your service is a Ktor 3.5 JVM app;
+- you want admission policy inside the same deployment unit;
+- you want no additional gateway process, container, or network hop;
+- plugin-provided operations should be directly callable by host code.
+
+Choose standalone mode when:
+
+- your upstream is not Ktor;
 - you want one gateway in front of multiple services;
-- you want the gateway to be a real network reverse proxy;
-- you want to scale or deploy the gateway separately from the API.
+- you want independent gateway scaling and deployment;
+- you want a network reverse proxy boundary.
 
-## Advantages
+## Design Advantages
 
-- Public and domain-neutral: developers bring their own domain, routes, auth,
-  session system, and security rules.
-- Proven embedded path: the embedded gateway has been integrated into
-  `ghostcache-api` and works as an API-local policy layer.
-- No forced session coupling: sessions are plugin-owned, not gateway-owned.
-- Safer plugin loading: plugin artifacts can be downloaded and pinned by
-  SHA-256.
-- Explicit routes: unknown routes do not become public by accident.
-- One config model: the same route/auth config shape works for embedded and
-  standalone use.
-- Extensible SPI: auth providers and health checks can be added without putting
-  product-specific code in the gateway core.
+- Config-first routing makes public surface area reviewable.
+- Unknown routes fail closed instead of falling through to application code.
+- Built-in API-key auth covers simple machine-to-machine use cases.
+- Provider-specific integrations live in separately versioned plugins.
+- SHA-256 pins make plugin artifacts explicit and auditable.
+- Embedded mode gives Ktor services gateway admission without another hop.
+- Standalone mode supports non-Ktor upstreams through HTTP proxying.
+- The SPI keeps auth, health, rate-limit, and key-management extensions generic.
+- Domain authorization remains in the domain service where product context
+  exists.
 
-## Wrong Assumptions To Avoid
+## Operating Boundaries
 
-- "Embedded JAR" does not mean a separate gateway process. It means a library
-  running inside your API process.
-- Embedded mode does not proxy to your API. Your API is already handling the
-  request.
-- The embedded gateway JAR is not a session store by itself. If a plugin uses
-  Redis, Redis remains the authoritative store and the plugin owns that adapter.
-- The gateway does not remove domain authorization. Your API still decides
-  whether an authenticated user can perform a product action.
-- "Works with any API" is true for standalone mode today. Embedded mode is
-  currently Ktor 3.5-specific. Other frameworks need their own adapter or should
-  sit behind the standalone gateway.
-- `forwardCredential: true` is not automatically safer. Use it only when the
-  upstream API intentionally needs the original credential.
-- A public repo is safe only if configs stay example-only. Do not commit real
-  secrets, real plugin SHA placeholders pretending to be verified digests, or
-  private package URLs that should not be public.
+- Embedded mode is middleware, not a proxy.
+- Standalone mode is a proxy, and upstream services still need their own domain
+  authorization.
+- The gateway does not become a session store. Session persistence belongs to
+  the configured provider.
+- The gateway does not make plugin code safe. Treat plugin JARs as trusted
+  process code and review their license, provenance, dependencies, and behavior.
+- `forwardCredential: true` preserves the caller credential for the upstream.
+  Use it only when the upstream intentionally accepts that coupling.
+- Public configuration examples must not contain real secrets, private package
+  URLs, or placeholder digests that look verified.
 
 ## Repository Layout
 
 | Module | What it does |
 | --- | --- |
-| `gateway-spi` | Interfaces for auth plugins, identity, health checks, and secrets |
+| `gateway-spi` | Interfaces for auth plugins, identity, rate limits, key management, health, and secrets |
 | `gateway-config` | YAML config model and validation |
-| `gateway-core` | Route matching, plugin loading, API-key auth, secrets, health |
+| `gateway-core` | Route matching, plugin loading, API-key auth, secret resolution, health |
 | `gateway-runtime-ktor` | Standalone Ktor reverse-proxy runtime |
 | `gateway-embedded-ktor16` | Embedded Ktor 3.5 admission middleware |
 | `gateway-app` | Executable standalone gateway JAR |
@@ -402,9 +410,9 @@ Use standalone mode when:
 
 ## Project Status
 
-This is pre-release software. Treat public APIs and configuration as stabilizing,
-not final. Use the docs and tests in this repo as the source of truth before
-using it in another production API.
+This is pre-release software. Treat public APIs and configuration as
+stabilizing, not final. Use the docs and tests in this repo as the source of
+truth before using it in production.
 
 Contributions are welcome under the [Apache License 2.0](LICENSE). Security
 issues should be reported through [SECURITY.md](SECURITY.md), not public issues.
