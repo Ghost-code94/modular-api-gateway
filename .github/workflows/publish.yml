@@ -1,9 +1,6 @@
 name: Publish Maven Package
 
 on:
-  release:
-    types:
-      - created
   workflow_dispatch:
 
 permissions:
@@ -38,7 +35,7 @@ jobs:
       - name: Check published package version
         id: publish-gate
         env:
-          MAVEN_USERNAME: ${{ github.actor }}
+          MAVEN_USERNAME: ${{ github.repository_owner }}
           MAVEN_PASSWORD: ${{ secrets.GH_TOKEN }}
           PACKAGE_VERSION: ${{ steps.package.outputs.version }}
         run: |
@@ -105,12 +102,12 @@ jobs:
         if: steps.publish-gate.outputs.publish == 'true' && steps.publish-gate.outputs.publish_parent == 'true'
         run: ./mvnw -B -ntp -N deploy
         env:
-          MAVEN_USERNAME: ${{ github.actor }}
+          MAVEN_USERNAME: ${{ github.repository_owner }}
           MAVEN_PASSWORD: ${{ secrets.GH_TOKEN }}
       - name: Publish module packages
         if: steps.publish-gate.outputs.publish == 'true' && steps.publish-gate.outputs.publish_modules != ''
         run: ./mvnw -B -ntp -DskipTests -pl "${PUBLISH_MODULES}" deploy
         env:
-          MAVEN_USERNAME: ${{ github.actor }}
+          MAVEN_USERNAME: ${{ github.repository_owner }}
           MAVEN_PASSWORD: ${{ secrets.GH_TOKEN }}
           PUBLISH_MODULES: ${{ steps.publish-gate.outputs.publish_modules }}

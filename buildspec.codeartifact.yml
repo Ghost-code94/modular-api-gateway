@@ -34,8 +34,39 @@ phases:
       - chmod +x ./mvnw
       - 'export GATEWAY_VERSION="$(./mvnw -q -ntp help:evaluate -Dexpression=project.version -DforceStdout)"'
       - 'test -n "$GATEWAY_VERSION" || { echo "Unable to resolve Maven project version"; exit 1; }'
+      - |
+        gateway_package_version_exists() {
+          local package_name="$1"
+          aws codeartifact list-package-versions \
+            --domain "$CODEARTIFACT_DOMAIN" \
+            --domain-owner "$CODEARTIFACT_DOMAIN_OWNER" \
+            --repository "$CODEARTIFACT_REPOSITORY" \
+            --format maven \
+            --namespace io.github.ghostcode94.gateway \
+            --package "$package_name" \
+            --query "versions[?version=='${GATEWAY_VERSION}'].version | [0]" \
+            --output text 2>/tmp/codeartifact-gateway-package-check.err | grep -Fxq "$GATEWAY_VERSION"
+        }
+        publish_gateway_package_if_missing() {
+          local package_name="$1"
+          local module_name="${2:-}"
+          if gateway_package_version_exists "$package_name"; then
+            echo "CodeArtifact package ${package_name}:${GATEWAY_VERSION} already exists; skipping."
+          elif [ -z "$module_name" ]; then
+            ./mvnw -B -ntp -N deploy -Ddeploy.repository.id=codeartifact -Ddeploy.repository.url="$CODEARTIFACT_MAVEN_URL"
+          else
+            ./mvnw -B -ntp -DskipTests -pl "$module_name" deploy -Ddeploy.repository.id=codeartifact -Ddeploy.repository.url="$CODEARTIFACT_MAVEN_URL"
+          fi
+        }
       - ./mvnw -B -ntp clean verify
-      - './mvnw -B -ntp deploy -DskipTests -Ddeploy.repository.id=codeartifact -Ddeploy.repository.url="$CODEARTIFACT_MAVEN_URL"'
+      - ./mvnw -B -ntp -DskipTests install
+      - publish_gateway_package_if_missing modular-api-gateway-parent
+      - publish_gateway_package_if_missing gateway-spi gateway-spi
+      - publish_gateway_package_if_missing gateway-config gateway-config
+      - publish_gateway_package_if_missing gateway-core gateway-core
+      - publish_gateway_package_if_missing gateway-runtime-ktor gateway-runtime-ktor
+      - publish_gateway_package_if_missing gateway-embedded-ktor16 gateway-embedded-ktor16
+      - publish_gateway_package_if_missing gateway-app gateway-app
       - mkdir -p build/artifacts
       - 'cp gateway-app/target/modular-api-gateway.jar "build/artifacts/modular-api-gateway-${GATEWAY_VERSION}.jar"'
       - 'sha256sum "build/artifacts/modular-api-gateway-${GATEWAY_VERSION}.jar" > "build/artifacts/modular-api-gateway-${GATEWAY_VERSION}.jar.sha256"'
