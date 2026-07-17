@@ -4,10 +4,14 @@ import io.github.ghostcode94.gateway.spi.HealthContributor
 import io.github.ghostcode94.gateway.spi.HealthResult
 import io.github.ghostcode94.gateway.spi.HealthStatus
 import java.util.concurrent.CancellationException
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 
 class HealthRegistryTest {
     @Test
@@ -29,6 +33,40 @@ class HealthRegistryTest {
         )
 
         assertFailsWith<CancellationException> { runBlocking { registry.readiness() } }
+    }
+
+    @Test
+    fun `bounds a contributor that never completes`() = runBlocking {
+        val registry = HealthRegistry(
+            listOf(contributor("stalled-store") { awaitCancellation() }),
+        )
+
+        val snapshot = withTimeout(4_000) { registry.readiness() }
+
+        assertEquals(HealthStatus.DOWN, snapshot.status)
+        assertEquals(HealthResult(HealthStatus.DOWN, "check_timeout"), snapshot.checks["stalled-store"])
+    }
+
+    @Test
+    fun `runs contributor checks concurrently while preserving registration order`() = runBlocking {
+        val started = AtomicInteger()
+        val bothStarted = CompletableDeferred<Unit>()
+        suspend fun rendezvous(): HealthResult {
+            if (started.incrementAndGet() == 2) bothStarted.complete(Unit)
+            bothStarted.await()
+            return HealthResult(HealthStatus.UP)
+        }
+        val registry = HealthRegistry(
+            listOf(
+                contributor("first") { rendezvous() },
+                contributor("second") { rendezvous() },
+            ),
+        )
+
+        val snapshot = withTimeout(1_000) { registry.readiness() }
+
+        assertEquals(HealthStatus.UP, snapshot.status)
+        assertEquals(listOf("first", "second"), snapshot.checks.keys.toList())
     }
 
     private fun contributor(id: String, check: suspend () -> HealthResult): HealthContributor =
