@@ -3,6 +3,7 @@ package io.github.ghostcode94.gateway.runtime.ktor
 import io.github.ghostcode94.gateway.config.GatewayConfig
 import io.github.ghostcode94.gateway.config.GatewayConfigValidator
 import io.github.ghostcode94.gateway.config.AuthConfig
+import io.github.ghostcode94.gateway.config.DataManagementConfig
 import io.github.ghostcode94.gateway.config.KeyManagementConfig
 import io.github.ghostcode94.gateway.config.ManagementConfig
 import io.github.ghostcode94.gateway.config.PluginsConfig
@@ -57,7 +58,14 @@ class GatewayRuntime private constructor(
                     plugins.flatMap { it.authenticationProviderFactories }
                 val rateLimitFactories = plugins.flatMap { it.rateLimitProviderFactories }
                 val keyManagementFactories = plugins.flatMap { it.keyManagementProviderFactories }
-                GatewayConfigValidator().validate(snapshot, factories, rateLimitFactories, keyManagementFactories)
+                val dataManagementFactories = plugins.flatMap { it.dataManagementProviderFactories }
+                GatewayConfigValidator().validate(
+                    snapshot,
+                    factories,
+                    rateLimitFactories,
+                    keyManagementFactories,
+                    dataManagementFactories,
+                )
                 val referencedProviderTypes = snapshot.routes
                     .map { it.policies.auth }
                     .filterNot { it == "anonymous" }
@@ -69,10 +77,14 @@ class GatewayRuntime private constructor(
                 val referencedKeyManagementTypes = snapshot.keyManagement.providers.values
                     .map { it.type }
                     .toSet()
+                val referencedDataManagementTypes = snapshot.dataManagement.providers.values
+                    .map { it.type }
+                    .toSet()
                 val activePlugins = plugins.filter { plugin ->
                     plugin.authenticationProviderFactories.any { it.type in referencedProviderTypes } ||
                         plugin.rateLimitProviderFactories.any { it.type in referencedRateLimitTypes } ||
-                        plugin.keyManagementProviderFactories.any { it.type in referencedKeyManagementTypes }
+                        plugin.keyManagementProviderFactories.any { it.type in referencedKeyManagementTypes } ||
+                        plugin.dataManagementProviderFactories.any { it.type in referencedDataManagementTypes }
                 }
                 activePlugins.forEach(GatewayPluginProvider::start)
                 val createdComponents = GatewayComponents.fromConfig(
@@ -81,6 +93,7 @@ class GatewayRuntime private constructor(
                     providerFactories = factories,
                     rateLimitProviderFactories = rateLimitFactories,
                     keyManagementProviderFactories = keyManagementFactories,
+                    dataManagementProviderFactories = dataManagementFactories,
                     moduleHealthContributors = activePlugins.flatMap { it.healthContributors },
                 )
                 components = createdComponents
@@ -143,6 +156,10 @@ class GatewayRuntime private constructor(
                 if (keyManagementTypes.toSet() != descriptor.keyManagementProviderTypes) {
                     errors += "plugin '${descriptor.id}' descriptor keyManagementProviderTypes do not match its factories"
                 }
+                val dataManagementTypes = provider.dataManagementProviderFactories.map { it.type }
+                if (dataManagementTypes.toSet() != descriptor.dataManagementProviderTypes) {
+                    errors += "plugin '${descriptor.id}' descriptor dataManagementProviderTypes do not match its factories"
+                }
             }
             if (errors.isNotEmpty()) {
                 throw io.github.ghostcode94.gateway.config.ConfigurationException(errors.distinct())
@@ -180,6 +197,11 @@ private fun GatewayConfig.snapshot(): GatewayConfig = copy(
     ),
     keyManagement = KeyManagementConfig(
         providers = keyManagement.providers.mapValues { (_, provider) ->
+            provider.copy(options = provider.options.toMap())
+        }.toMap(),
+    ),
+    dataManagement = DataManagementConfig(
+        providers = dataManagement.providers.mapValues { (_, provider) ->
             provider.copy(options = provider.options.toMap())
         }.toMap(),
     ),

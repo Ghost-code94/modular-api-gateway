@@ -166,6 +166,13 @@ object GatewayPluginLoader {
                 .filterValues { it > 1 }
                 .keys
                 .forEach { errors += "plugin key-management provider type '$it' is registered more than once" }
+            providers
+                .flatMap { it.dataManagementProviderFactories }
+                .groupingBy { it.type }
+                .eachCount()
+                .filterValues { it > 1 }
+                .keys
+                .forEach { errors += "plugin data-management provider type '$it' is registered more than once" }
 
             if (errors.isNotEmpty()) throw ConfigurationException(errors.distinct())
             return LoadedGatewayPlugins(providers.toList(), classLoaders.toList())
@@ -339,6 +346,16 @@ object GatewayPluginLoader {
         }
         keyManagementTypes.filterNot(ID::matches).forEach {
             errors += "plugin artifact '$expectedId' returned an invalid key-management provider type"
+        }
+        val dataManagementTypes = provider.dataManagementProviderFactories.map { it.type }
+        if (dataManagementTypes.toSet() != descriptor.dataManagementProviderTypes) {
+            errors += "plugin artifact '$expectedId' descriptor dataManagementProviderTypes do not match its factories"
+        }
+        if (dataManagementTypes.size != dataManagementTypes.toSet().size) {
+            errors += "plugin artifact '$expectedId' registers a data-management provider type more than once"
+        }
+        dataManagementTypes.filterNot(ID::matches).forEach {
+            errors += "plugin artifact '$expectedId' returned an invalid data-management provider type"
         }
     }
 

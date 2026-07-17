@@ -6,7 +6,7 @@
     <parent>
         <groupId>io.github.ghostcode94.gateway</groupId>
         <artifactId>modular-api-gateway-parent</artifactId>
-        <version>0.1.5</version>
+        <version>0.1.6</version>
     </parent>
     <artifactId>gateway-runtime-ktor</artifactId>
     <name>Gateway Ktor Runtime</name>

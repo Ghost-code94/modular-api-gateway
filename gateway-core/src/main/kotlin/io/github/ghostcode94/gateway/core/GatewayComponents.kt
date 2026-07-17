@@ -5,6 +5,10 @@ import io.github.ghostcode94.gateway.config.GatewayConfig
 import io.github.ghostcode94.gateway.spi.AuthenticationProviderBinding
 import io.github.ghostcode94.gateway.spi.AuthenticationProviderContext
 import io.github.ghostcode94.gateway.spi.AuthenticationProviderFactory
+import io.github.ghostcode94.gateway.spi.DataManagementOperations
+import io.github.ghostcode94.gateway.spi.DataManagementProviderBinding
+import io.github.ghostcode94.gateway.spi.DataManagementProviderContext
+import io.github.ghostcode94.gateway.spi.DataManagementProviderFactory
 import io.github.ghostcode94.gateway.spi.HealthContributor
 import io.github.ghostcode94.gateway.spi.KeyManagementOperations
 import io.github.ghostcode94.gateway.spi.KeyManagementProviderBinding
@@ -23,6 +27,7 @@ class GatewayComponents private constructor(
     val sessionOperations: Map<String, SessionOperations>,
     val rateLimiters: Map<String, RateLimiter>,
     val keyManagementOperations: Map<String, KeyManagementOperations>,
+    val dataManagementOperations: Map<String, DataManagementOperations>,
     val upstreamRequestHeaders: Map<String, Map<String, CharArray>>,
     val healthRegistry: HealthRegistry,
     private val closeables: List<AutoCloseable>,
@@ -40,15 +45,18 @@ class GatewayComponents private constructor(
             providerFactories: Collection<AuthenticationProviderFactory>,
             rateLimitProviderFactories: Collection<RateLimitProviderFactory> = emptyList(),
             keyManagementProviderFactories: Collection<KeyManagementProviderFactory> = emptyList(),
+            dataManagementProviderFactories: Collection<DataManagementProviderFactory> = emptyList(),
             moduleHealthContributors: Collection<HealthContributor> = emptyList(),
             resolveUpstreamRequestHeaders: Boolean = true,
         ): GatewayComponents {
             val factories = providerFactories.associateBy { it.type }
             val rateLimitFactories = rateLimitProviderFactories.associateBy { it.type }
             val keyManagementFactories = keyManagementProviderFactories.associateBy { it.type }
+            val dataManagementFactories = dataManagementProviderFactories.associateBy { it.type }
             val providers = linkedMapOf<String, AuthenticationProviderBinding>()
             val rateLimiters = linkedMapOf<String, RateLimitProviderBinding>()
             val keyManagement = linkedMapOf<String, KeyManagementProviderBinding>()
+            val dataManagement = linkedMapOf<String, DataManagementProviderBinding>()
             val closeables = mutableListOf<AutoCloseable>()
             val secretValues = mutableListOf<CharArray>()
             val errors = mutableListOf<String>()
@@ -126,10 +134,34 @@ class GatewayComponents private constructor(
                 binding.closeable?.let(closeables::add)
             }
 
+            config.dataManagement.providers.forEach { (id, provider) ->
+                val factory = dataManagementFactories[provider.type] ?: return@forEach
+                val binding = try {
+                    factory.create(
+                        DataManagementProviderContext(
+                            providerId = id,
+                            options = provider.options.toMap(),
+                            secretResolver = secretResolver,
+                        ),
+                    )
+                } catch (cause: ProviderStartupException) {
+                    errors += "data-management provider '$id' ${cause.message}"
+                    return@forEach
+                } catch (_: Exception) {
+                    errors += "data-management provider '$id' could not be created"
+                    return@forEach
+                }
+
+                validateDataManagementBinding(id, binding, errors)
+                dataManagement[id] = binding
+                binding.closeable?.let(closeables::add)
+            }
+
             val healthContributors = moduleHealthContributors +
                 providers.values.flatMap { it.healthContributors } +
                 rateLimiters.values.flatMap { it.healthContributors } +
-                keyManagement.values.flatMap { it.healthContributors }
+                keyManagement.values.flatMap { it.healthContributors } +
+                dataManagement.values.flatMap { it.healthContributors }
             val sessionOperations = providers
                 .mapNotNull { (id, binding) -> binding.sessionOperations?.let { id to it } }
                 .toMap()
@@ -172,6 +204,7 @@ class GatewayComponents private constructor(
                 sessionOperations = sessionOperations,
                 rateLimiters = rateLimiters.mapValues { (_, binding) -> binding.limiter }.toMap(),
                 keyManagementOperations = keyManagement.mapValues { (_, binding) -> binding.operations }.toMap(),
+                dataManagementOperations = dataManagement.mapValues { (_, binding) -> binding.operations }.toMap(),
                 upstreamRequestHeaders = upstreamRequestHeaders,
                 healthRegistry = HealthRegistry(healthContributors.toList()),
                 closeables = closeables.toList(),
@@ -229,6 +262,18 @@ class GatewayComponents private constructor(
             binding.healthContributors.forEach { contributor ->
                 if (contributor.id.isBlank() || contributor.id.any { it == '\r' || it == '\n' }) {
                     errors += "key-management provider '$providerId' returned an invalid health contributor id"
+                }
+            }
+        }
+
+        private fun validateDataManagementBinding(
+            providerId: String,
+            binding: DataManagementProviderBinding,
+            errors: MutableList<String>,
+        ) {
+            binding.healthContributors.forEach { contributor ->
+                if (contributor.id.isBlank() || contributor.id.any { it == '\r' || it == '\n' }) {
+                    errors += "data-management provider '$providerId' returned an invalid health contributor id"
                 }
             }
         }

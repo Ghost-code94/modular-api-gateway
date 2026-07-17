@@ -1,6 +1,7 @@
 package io.github.ghostcode94.gateway.config
 
 import io.github.ghostcode94.gateway.spi.AuthenticationProviderFactory
+import io.github.ghostcode94.gateway.spi.DataManagementProviderFactory
 import io.github.ghostcode94.gateway.spi.KeyManagementProviderFactory
 import io.github.ghostcode94.gateway.spi.RateLimitProviderFactory
 import java.net.URI
@@ -26,6 +27,7 @@ class GatewayConfigValidator {
         providerFactories: Collection<AuthenticationProviderFactory>,
         rateLimitProviderFactories: Collection<RateLimitProviderFactory> = emptyList(),
         keyManagementProviderFactories: Collection<KeyManagementProviderFactory> = emptyList(),
+        dataManagementProviderFactories: Collection<DataManagementProviderFactory> = emptyList(),
     ) {
         val errors = collectBaseErrors(config)
         val duplicateTypes = providerFactories.groupingBy { it.type }.eachCount().filterValues { it > 1 }.keys
@@ -45,6 +47,13 @@ class GatewayConfigValidator {
             .keys
         duplicateKeyManagementTypes.forEach { errors += "key-management provider type '$it' is registered more than once" }
         val keyManagementFactories = keyManagementProviderFactories.associateBy { it.type }
+        val duplicateDataManagementTypes = dataManagementProviderFactories
+            .groupingBy { it.type }
+            .eachCount()
+            .filterValues { it > 1 }
+            .keys
+        duplicateDataManagementTypes.forEach { errors += "data-management provider type '$it' is registered more than once" }
+        val dataManagementFactories = dataManagementProviderFactories.associateBy { it.type }
 
         config.auth.providers.forEach { (id, provider) ->
             val factory = factories[provider.type]
@@ -90,6 +99,22 @@ class GatewayConfigValidator {
                 }
                 providerErrors.forEach { error ->
                     errors += "key-management provider '$id' (${provider.type}): $error"
+                }
+            }
+        }
+
+        config.dataManagement.providers.forEach { (id, provider) ->
+            val factory = dataManagementFactories[provider.type]
+            if (factory == null) {
+                errors += "data-management provider '$id' has unsupported type '${provider.type}'"
+            } else {
+                val providerErrors = try {
+                    factory.validate(provider.options.toMap())
+                } catch (_: Exception) {
+                    listOf("plugin validation failed")
+                }
+                providerErrors.forEach { error ->
+                    errors += "data-management provider '$id' (${provider.type}): $error"
                 }
             }
         }
@@ -220,6 +245,13 @@ class GatewayConfigValidator {
             validateId("key-management provider", id, errors)
             if (!idPattern.matches(provider.type)) {
                 errors += "key-management provider '$id' type '${provider.type}' must match ${idPattern.pattern}"
+            }
+        }
+
+        config.dataManagement.providers.forEach { (id, provider) ->
+            validateId("data-management provider", id, errors)
+            if (!idPattern.matches(provider.type)) {
+                errors += "data-management provider '$id' type '${provider.type}' must match ${idPattern.pattern}"
             }
         }
 

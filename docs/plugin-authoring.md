@@ -1,10 +1,10 @@
 # Plugin and SPI Authoring
 
-Plugins add authentication providers without adding provider-specific code or dependencies to the gateway. Installing a plugin has no request effect by itself. `ServiceLoader` instantiates each configured artifact's plugin entrypoint for discovery and validation. A route opts in by referencing a configured provider ID; only plugins supplying a route-referenced provider type are started and contribute module health, and only route-referenced provider bindings and their clients are created or included in readiness.
+Plugins add authentication, rate-limit, key-management, and data-management providers without adding provider-specific code or dependencies to the gateway. Installing a plugin has no request effect by itself. `ServiceLoader` instantiates each configured artifact's plugin entrypoint for discovery and validation. A route opts in by referencing a configured provider ID for request authentication; embedded hosts can also opt into configured rate-limit, key-management, and data-management providers by provider ID. Only referenced/configured provider bindings and their clients are created or included in readiness.
 
 ## Compatibility contract
 
-Plugins compile against `io.github.ghostcode94.gateway:gateway-spi:0.1.5` and expose one `GatewayPluginProvider` through Java `ServiceLoader`:
+Plugins compile against `io.github.ghostcode94.gateway:gateway-spi:0.1.6` and expose one `GatewayPluginProvider` through Java `ServiceLoader`:
 
 ```text
 META-INF/services/io.github.ghostcode94.gateway.spi.GatewayPluginProvider
@@ -16,7 +16,7 @@ The public API is:
 
 ```kotlin
 object GatewaySpi {
-    const val VERSION: Int = 1
+    const val VERSION: Int = 5
 }
 
 data class PluginDescriptor(
@@ -24,11 +24,17 @@ data class PluginDescriptor(
     val version: String,
     val spiVersion: Int,
     val providerTypes: Set<String>,
+    val rateLimitProviderTypes: Set<String> = emptySet(),
+    val keyManagementProviderTypes: Set<String> = emptySet(),
+    val dataManagementProviderTypes: Set<String> = emptySet(),
 )
 
 interface GatewayPluginProvider : AutoCloseable {
     val descriptor: PluginDescriptor
     val authenticationProviderFactories: Collection<AuthenticationProviderFactory>
+    val rateLimitProviderFactories: Collection<RateLimitProviderFactory>
+    val keyManagementProviderFactories: Collection<KeyManagementProviderFactory>
+    val dataManagementProviderFactories: Collection<DataManagementProviderFactory>
     val healthContributors: Collection<HealthContributor>
     fun start()
     override fun close()
@@ -62,7 +68,7 @@ data class CredentialDisposition(
 
 `GatewayPluginProvider.start()` and `close()` default to no-ops. After validating the full configuration, the runtime starts only plugins that export a provider type referenced by route auth policies, rate-limit providers, or key-management providers. It creates only those referenced/configured provider bindings. Unused configured providers do not open clients and neither their binding health nor their plugin module health contributes to readiness. Normal shutdown closes binding resources in reverse creation order, then every discovered plugin provider in reverse load order. A startup failure also closes providers that were discovered but not started. Implement `close()` so it is safe after partial initialization.
 
-The descriptor `spiVersion` must equal `GatewaySpi.VERSION`. Its `id` must match the artifact ID in gateway configuration. `providerTypes`, `rateLimitProviderTypes`, and `keyManagementProviderTypes` must exactly match the types exposed by their factory collections. Duplicate plugin IDs or factory types fail startup.
+The descriptor `spiVersion` must equal `GatewaySpi.VERSION`. Its `id` must match the artifact ID in gateway configuration. `providerTypes`, `rateLimitProviderTypes`, `keyManagementProviderTypes`, and `dataManagementProviderTypes` must exactly match the types exposed by their factory collections. Duplicate plugin IDs or factory types fail startup.
 
 ## Authentication outcomes
 
