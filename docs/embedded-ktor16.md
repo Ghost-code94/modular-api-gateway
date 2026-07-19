@@ -76,6 +76,13 @@ providers plus explicitly configured rate-limit, key-management, and
 data-management providers, aggregates plugin readiness, and closes provider
 resources when the Ktor application stops.
 
+Artifact `basicAuth.passwordRef` values use the embedded runtime's configured
+`SecretResolver`; the default resolver reads `env://NAME` from the API process.
+A repository Actions secret is not automatically available to that JVM. Inject
+the package token through the API deployment's secret environment when an
+artifact must be downloaded. No token is needed after the verified JAR has been
+staged in the plugin directory.
+
 For each request it:
 
 - validates authority, path, query syntax, host, method, and longest-prefix

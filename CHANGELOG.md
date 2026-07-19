@@ -30,6 +30,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   lifecycle coverage, and a separately installed Redis plugin development example.
 - Opt-in, host-allowlisted HTTPS redirects for immutable checksum-pinned plugin
   release assets.
+- Secret-resolver-backed HTTP Basic authentication for private plugin artifacts,
+  with credentials limited to the initial source URL and omitted from redirects.
 
 ### Security
 

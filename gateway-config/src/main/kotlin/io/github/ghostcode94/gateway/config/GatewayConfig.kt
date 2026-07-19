@@ -25,6 +25,12 @@ data class PluginArtifactConfig(
     val sha256: String,
     val sourceUrl: String? = null,
     val allowedRedirectHosts: Set<String> = emptySet(),
+    val basicAuth: PluginArtifactBasicAuthConfig? = null,
+)
+
+data class PluginArtifactBasicAuthConfig(
+    val username: String,
+    val passwordRef: String,
 )
 
 data class ServiceConfig(

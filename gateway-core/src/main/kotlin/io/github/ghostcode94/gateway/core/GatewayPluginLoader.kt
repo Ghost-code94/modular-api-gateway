@@ -6,12 +6,16 @@ import io.github.ghostcode94.gateway.config.PluginArtifactConfig
 import io.github.ghostcode94.gateway.config.PluginsConfig
 import io.github.ghostcode94.gateway.spi.GatewayPluginProvider
 import io.github.ghostcode94.gateway.spi.GatewaySpi
+import io.github.ghostcode94.gateway.spi.SecretReference
+import io.github.ghostcode94.gateway.spi.SecretResolver
 import java.io.InputStream
 import java.net.URI
 import java.net.URLClassLoader
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.nio.CharBuffer
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -19,6 +23,7 @@ import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.time.Duration
+import java.util.Base64
 import java.util.ServiceConfigurationError
 import java.util.ServiceLoader
 import java.util.concurrent.Executors
@@ -38,6 +43,17 @@ interface RedirectAwarePluginArtifactFetcher : PluginArtifactFetcher {
     )
 }
 
+interface BasicAuthPluginArtifactFetcher : RedirectAwarePluginArtifactFetcher {
+    fun fetch(
+        sourceUrl: URI,
+        destination: Path,
+        maxBytes: Long,
+        allowedRedirectHosts: Set<String>,
+        username: String,
+        password: CharArray,
+    )
+}
+
 internal data class PluginHttpResponse(
     val statusCode: Int,
     val headers: Map<String, List<String>>,
@@ -48,7 +64,7 @@ internal data class PluginHttpResponse(
 }
 
 internal fun interface PluginHttpTransport {
-    fun send(sourceUrl: URI, timeout: Duration): PluginHttpResponse
+    fun send(sourceUrl: URI, timeout: Duration, requestHeaders: Map<String, String>): PluginHttpResponse
 }
 
 private object JavaPluginHttpTransport : PluginHttpTransport {
@@ -57,11 +73,16 @@ private object JavaPluginHttpTransport : PluginHttpTransport {
         .followRedirects(HttpClient.Redirect.NEVER)
         .build()
 
-    override fun send(sourceUrl: URI, timeout: Duration): PluginHttpResponse {
-        val request = HttpRequest.newBuilder(sourceUrl)
+    override fun send(
+        sourceUrl: URI,
+        timeout: Duration,
+        requestHeaders: Map<String, String>,
+    ): PluginHttpResponse {
+        val requestBuilder = HttpRequest.newBuilder(sourceUrl)
             .timeout(timeout)
             .GET()
-            .build()
+        requestHeaders.forEach(requestBuilder::header)
+        val request = requestBuilder.build()
         val response = client.send(request, HttpResponse.BodyHandlers.ofInputStream())
         return PluginHttpResponse(response.statusCode(), response.headers().map(), response.body())
     }
@@ -71,15 +92,48 @@ internal class BoundedHttpsPluginArtifactFetcher(
     private val transport: PluginHttpTransport,
     private val nanoTime: () -> Long = System::nanoTime,
     private val totalTimeout: Duration = Duration.ofSeconds(30),
-) : RedirectAwarePluginArtifactFetcher {
+) : BasicAuthPluginArtifactFetcher {
     override fun fetch(sourceUrl: URI, destination: Path, maxBytes: Long) =
-        fetch(sourceUrl, destination, maxBytes, emptySet())
+        fetchInternal(sourceUrl, destination, maxBytes, emptySet(), null)
 
     override fun fetch(
         sourceUrl: URI,
         destination: Path,
         maxBytes: Long,
         allowedRedirectHosts: Set<String>,
+    ) = fetchInternal(sourceUrl, destination, maxBytes, allowedRedirectHosts, null)
+
+    override fun fetch(
+        sourceUrl: URI,
+        destination: Path,
+        maxBytes: Long,
+        allowedRedirectHosts: Set<String>,
+        username: String,
+        password: CharArray,
+    ) {
+        if (
+            username.isBlank() ||
+            ':' in username ||
+            username.containsUnsafeControl() ||
+            !password.isUsableSecret()
+        ) {
+            throw PluginDownloadException()
+        }
+        fetchInternal(
+            sourceUrl,
+            destination,
+            maxBytes,
+            allowedRedirectHosts,
+            BasicAuthCredentials(username, password),
+        )
+    }
+
+    private fun fetchInternal(
+        sourceUrl: URI,
+        destination: Path,
+        maxBytes: Long,
+        allowedRedirectHosts: Set<String>,
+        basicAuth: BasicAuthCredentials?,
     ) {
         require(maxBytes > 0) { "maxBytes must be positive" }
         require(!totalTimeout.isNegative && !totalTimeout.isZero) { "totalTimeout must be positive" }
@@ -94,7 +148,12 @@ internal class BoundedHttpsPluginArtifactFetcher(
         while (true) {
             val remaining = deadline - nanoTime()
             if (remaining <= 0) throw PluginDownloadException()
-            val response = transport.send(current, Duration.ofNanos(remaining))
+            val requestHeaders = if (redirectCount == 0 && basicAuth != null) {
+                mapOf(AUTHORIZATION_HEADER to basicAuthorization(basicAuth))
+            } else {
+                emptyMap()
+            }
+            val response = transport.send(current, Duration.ofNanos(remaining), requestHeaders)
             response.body.use { body ->
                 when (response.statusCode) {
                     200 -> {
@@ -203,9 +262,30 @@ internal class BoundedHttpsPluginArtifactFetcher(
             Character.getType(value) == Character.PARAGRAPH_SEPARATOR.toInt()
     }
 
+    private fun basicAuthorization(credentials: BasicAuthCredentials): String {
+        val clearText = CharArray(credentials.username.length + 1 + credentials.password.size)
+        val encodedBytes: ByteArray
+        try {
+            credentials.username.forEachIndexed { index, character -> clearText[index] = character }
+            clearText[credentials.username.length] = ':'
+            credentials.password.copyInto(clearText, credentials.username.length + 1)
+            val byteBuffer = StandardCharsets.UTF_8.newEncoder().encode(CharBuffer.wrap(clearText))
+            encodedBytes = ByteArray(byteBuffer.remaining())
+            byteBuffer.get(encodedBytes)
+        } finally {
+            clearText.fill('\u0000')
+        }
+        return try {
+            "Basic ${Base64.getEncoder().encodeToString(encodedBytes)}"
+        } finally {
+            encodedBytes.fill(0)
+        }
+    }
+
     companion object {
         private val REDIRECT_STATUSES = setOf(301, 302, 303, 307, 308)
         private const val MAX_REDIRECTS = 3
+        private const val AUTHORIZATION_HEADER = "Authorization"
         private val BODY_TIMEOUT_EXECUTOR = Executors.newSingleThreadScheduledExecutor { task ->
             Thread.ofPlatform()
                 .daemon(true)
@@ -213,9 +293,14 @@ internal class BoundedHttpsPluginArtifactFetcher(
                 .unstarted(task)
         }
     }
+
+    private class BasicAuthCredentials(
+        val username: String,
+        val password: CharArray,
+    )
 }
 
-object HttpsPluginArtifactFetcher : RedirectAwarePluginArtifactFetcher by
+object HttpsPluginArtifactFetcher : BasicAuthPluginArtifactFetcher by
     BoundedHttpsPluginArtifactFetcher(JavaPluginHttpTransport)
 
 private class PluginDownloadException : IllegalStateException()
@@ -239,6 +324,34 @@ object GatewayPluginLoader {
         configDirectory: Path,
         parentFirstPackagePrefixes: Collection<String> = emptyList(),
         artifactFetcher: PluginArtifactFetcher = HttpsPluginArtifactFetcher,
+    ): LoadedGatewayPlugins = loadInternal(
+        config = config,
+        configDirectory = configDirectory,
+        secretResolver = EnvironmentSecretResolver(),
+        parentFirstPackagePrefixes = parentFirstPackagePrefixes,
+        artifactFetcher = artifactFetcher,
+    )
+
+    fun load(
+        config: PluginsConfig,
+        configDirectory: Path,
+        secretResolver: SecretResolver,
+        parentFirstPackagePrefixes: Collection<String> = emptyList(),
+        artifactFetcher: PluginArtifactFetcher = HttpsPluginArtifactFetcher,
+    ): LoadedGatewayPlugins = loadInternal(
+        config = config,
+        configDirectory = configDirectory,
+        secretResolver = secretResolver,
+        parentFirstPackagePrefixes = parentFirstPackagePrefixes,
+        artifactFetcher = artifactFetcher,
+    )
+
+    private fun loadInternal(
+        config: PluginsConfig,
+        configDirectory: Path,
+        secretResolver: SecretResolver,
+        parentFirstPackagePrefixes: Collection<String>,
+        artifactFetcher: PluginArtifactFetcher,
     ): LoadedGatewayPlugins {
         if (config.artifacts.isEmpty()) return LoadedGatewayPlugins.empty()
 
@@ -256,7 +369,7 @@ object GatewayPluginLoader {
                     return@forEach
                 }
                 if (!Files.exists(jar, LinkOption.NOFOLLOW_LINKS)) {
-                    downloadArtifact(artifact, jar, directory, artifactFetcher, errors)
+                    downloadArtifact(artifact, jar, directory, secretResolver, artifactFetcher, errors)
                 }
                 val before = readAttributes(jar)
                 if (before == null || !before.isRegularFile) {
@@ -363,6 +476,7 @@ object GatewayPluginLoader {
         artifact: PluginArtifactConfig,
         target: Path,
         directory: Path,
+        secretResolver: SecretResolver,
         artifactFetcher: PluginArtifactFetcher,
         errors: MutableList<String>,
     ) {
@@ -384,7 +498,38 @@ object GatewayPluginLoader {
         }
         try {
             try {
-                if (artifactFetcher is RedirectAwarePluginArtifactFetcher) {
+                val basicAuth = artifact.basicAuth
+                if (basicAuth != null) {
+                    if (artifactFetcher !is BasicAuthPluginArtifactFetcher) {
+                        errors += "plugin artifact '${artifact.id}' basic authentication requires a basic-auth-capable artifact fetcher"
+                        return
+                    }
+                    val password = try {
+                        secretResolver.resolve(SecretReference(basicAuth.passwordRef))
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (password == null) {
+                        errors += "plugin artifact '${artifact.id}' basic authentication password could not be resolved"
+                        return
+                    }
+                    try {
+                        if (!password.isUsableSecret()) {
+                            errors += "plugin artifact '${artifact.id}' basic authentication password is not usable"
+                            return
+                        }
+                        artifactFetcher.fetch(
+                            uri,
+                            temporary,
+                            MAX_ARTIFACT_BYTES,
+                            artifact.allowedRedirectHosts,
+                            basicAuth.username,
+                            password,
+                        )
+                    } finally {
+                        password.fill('\u0000')
+                    }
+                } else if (artifactFetcher is RedirectAwarePluginArtifactFetcher) {
                     artifactFetcher.fetch(
                         uri,
                         temporary,
@@ -578,3 +723,10 @@ private class PluginClassLoader(
         loaded
     }
 }
+
+private fun CharArray.isUsableSecret(): Boolean =
+    isNotEmpty() && !all(Char::isWhitespace) && none { character ->
+        Character.isISOControl(character) ||
+            Character.getType(character) == Character.LINE_SEPARATOR.toInt() ||
+            Character.getType(character) == Character.PARAGRAPH_SEPARATOR.toInt()
+    }

@@ -23,6 +23,23 @@ class PublicAssetsTest {
         assertTrue(tree["${'$'}defs"].has("route"))
         assertTrue(tree["properties"].has("dataManagement"))
         assertTrue(tree["${'$'}defs"]["pluginArtifact"]["properties"].has("allowedRedirectHosts"))
+        assertTrue(tree["${'$'}defs"]["pluginArtifact"]["properties"].has("basicAuth"))
+        val basicAuth = tree["${'$'}defs"]["pluginArtifactBasicAuth"]
+        assertEquals(setOf("username", "passwordRef"), basicAuth["required"].map { it.textValue() }.toSet())
+        assertTrue(!basicAuth["additionalProperties"].booleanValue())
+        val authRequiresSource = tree["${'$'}defs"]["pluginArtifact"]["allOf"].single()
+        assertEquals("basicAuth", authRequiresSource["if"]["required"].single().textValue())
+        assertEquals("sourceUrl", authRequiresSource["then"]["required"].single().textValue())
+
+        val usernamePattern = Regex(basicAuth["properties"]["username"]["pattern"].textValue())
+        val passwordRefPattern = Regex(basicAuth["properties"]["passwordRef"]["pattern"].textValue())
+        assertTrue(usernamePattern.matches("package-reader"))
+        assertTrue(!usernamePattern.matches("package:reader"))
+        assertTrue(!usernamePattern.matches(" \t"))
+        assertTrue(!usernamePattern.matches("package\nreader"))
+        assertTrue(passwordRefPattern.matches("env://PACKAGE_TOKEN"))
+        assertTrue(!passwordRefPattern.matches(" \t"))
+        assertTrue(!passwordRefPattern.matches("env://PACKAGE\rTOKEN"))
     }
 
     @Test
@@ -87,9 +104,11 @@ class PublicAssetsTest {
         val artifact = config.plugins.artifacts.single()
         assertEquals("modular-api-redis-plugin", artifact.id)
         assertEquals(
-            "52c5a3dd79b52eff90ab5ca27f5be7650f21f388349bcd3e7b0193295a4d2c6e",
+            "089135764f77eb307ff26637c7a8bc68d70ae2bf2e31ce3e091cb958d4665763",
             artifact.sha256,
         )
+        assertEquals("Ghost-code94", artifact.basicAuth?.username)
+        assertEquals("env://GH_TOKEN", artifact.basicAuth?.passwordRef)
         val provider = config.dataManagement.providers.getValue("application-cache")
         assertEquals("modular-api-redis-data", provider.type)
         assertEquals("env://REDIS_URL", provider.options["redisUrlRef"])

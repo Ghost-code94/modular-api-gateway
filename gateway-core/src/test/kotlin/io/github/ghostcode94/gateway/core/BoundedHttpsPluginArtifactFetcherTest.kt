@@ -7,6 +7,7 @@ import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import java.util.Base64
 import kotlin.io.path.createTempFile
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -15,6 +16,40 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class BoundedHttpsPluginArtifactFetcherTest {
+    @Test
+    fun `sends basic authorization only to the initial artifact URL`() = withDestination { destination ->
+        val artifact = "private-plugin".toByteArray()
+        val transport = RecordingTransport(
+            listOf(
+                redirectResponse(
+                    "https://github-registry-files.githubusercontent.com/private-plugin.jar",
+                    CloseTrackingInputStream(ByteArray(0)),
+                ),
+                response(
+                    statusCode = 200,
+                    headers = mapOf("Content-Length" to listOf(artifact.size.toString())),
+                    body = CloseTrackingInputStream(artifact),
+                ),
+            ),
+        )
+        val password = "test-package-token".toCharArray()
+
+        BoundedHttpsPluginArtifactFetcher(transport).fetch(
+            sourceUrl = URI("https://maven.pkg.github.com/example/plugin/plugin.jar"),
+            destination = destination,
+            maxBytes = 1_024,
+            allowedRedirectHosts = setOf("github-registry-files.githubusercontent.com"),
+            username = "example-user",
+            password = password,
+        )
+
+        val expected = Base64.getEncoder().encodeToString("example-user:test-package-token".toByteArray())
+        assertEquals(mapOf("Authorization" to "Basic $expected"), transport.requestHeaders[0])
+        assertEquals(emptyMap(), transport.requestHeaders[1])
+        assertContentEquals("test-package-token".toCharArray(), password)
+        assertContentEquals(artifact, Files.readAllBytes(destination))
+    }
+
     @Test
     fun `follows an explicitly allowed HTTPS redirect and preserves artifact bytes`() = withDestination { destination ->
         val redirectBody = CloseTrackingInputStream("redirect".toByteArray())
@@ -274,10 +309,16 @@ class BoundedHttpsPluginArtifactFetcherTest {
     ) : PluginHttpTransport {
         val requestedUris = mutableListOf<URI>()
         val timeouts = mutableListOf<Duration>()
+        val requestHeaders = mutableListOf<Map<String, String>>()
 
-        override fun send(sourceUrl: URI, timeout: Duration): PluginHttpResponse {
+        override fun send(
+            sourceUrl: URI,
+            timeout: Duration,
+            requestHeaders: Map<String, String>,
+        ): PluginHttpResponse {
             requestedUris += sourceUrl
             timeouts += timeout
+            this.requestHeaders += requestHeaders
             return responses.getOrElse(requestedUris.lastIndex) {
                 error("unexpected request for $sourceUrl")
             }

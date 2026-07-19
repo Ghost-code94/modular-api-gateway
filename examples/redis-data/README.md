@@ -8,8 +8,8 @@ and the generic `DataManagementOperations` SPI.
 ## Local installation
 
 The checked-in configuration pins plugin commit
-`2c9ce16990f25b3359b66e32c63008b740d5aa93` and JAR checksum
-`52c5a3dd79b52eff90ab5ca27f5be7650f21f388349bcd3e7b0193295a4d2c6e`.
+`75ad10e9db97283d639bb5d6afecbcdecd5095d0` and JAR checksum
+`089135764f77eb307ff26637c7a8bc68d70ae2bf2e31ce3e091cb958d4665763`.
 With both repositories next to each other, run:
 
 ```bash
@@ -21,11 +21,11 @@ Set `REDIS_PLUGIN_DIR` to use another checkout location. Set
 the script still requires the checked-in JAR checksum, so update the commit,
 checksum, configuration, and documentation together after review.
 
-The helper builds gateway `0.1.8` and its SPI, builds the plugin against that
-explicit SPI JAR, verifies the resulting artifact, and atomically stages it
-under the gitignored `examples/redis-data/plugins` directory. It never publishes an
-artifact or uses package credentials. It refuses a dirty plugin checkout before
-executing checkout-controlled build code.
+The helper builds gateway `0.1.8` and its SPI, builds plugin version `0.1.0`
+against that explicit SPI JAR, verifies the resulting artifact, and atomically
+stages it under the gitignored `examples/redis-data/plugins` directory. It never
+publishes an artifact or uses package credentials. It refuses a dirty plugin
+checkout before executing checkout-controlled build code.
 
 Start Redis and the standalone gateway:
 
@@ -43,12 +43,17 @@ endpoints. An embedded host calls
 `runtime.dataManagementOperations("application-cache")` and uses only gateway
 SPI request/result types.
 
-## Public release acquisition
+## Private GitHub Packages acquisition
 
-The runtime never clones a repository or executes a plugin build. Once a
-reviewed immutable JAR exists at a public release, configure its exact filename,
-digest, and HTTPS source. GitHub release assets redirect, so every possible
-redirect hostname must be explicitly trusted for that artifact:
+The reviewed plugin is published manually as this private Maven package:
+
+```text
+io.github.ghostcode94.gateway.plugins:modular-api-redis-plugin:0.1.0:plugin@jar
+```
+
+The runtime never resolves that coordinate, clones a repository, or executes a
+plugin build. It downloads the immutable JAR at the coordinate's exact Maven
+URL and verifies the pinned digest before installation:
 
 ```yaml
 plugins:
@@ -56,17 +61,30 @@ plugins:
   artifacts:
     - id: modular-api-redis-plugin
       file: modular-api-redis-plugin-0.1.0-plugin.jar
-      sha256: <reviewed-lowercase-sha256>
-      sourceUrl: https://github.com/example/modular-api-redis-plugin/releases/download/v0.1.0/modular-api-redis-plugin-0.1.0-plugin.jar
+      sha256: 089135764f77eb307ff26637c7a8bc68d70ae2bf2e31ce3e091cb958d4665763
+      sourceUrl: https://maven.pkg.github.com/Ghost-code94/modular-api-redis-plugin/io/github/ghostcode94/gateway/plugins/modular-api-redis-plugin/0.1.0/modular-api-redis-plugin-0.1.0-plugin.jar
       allowedRedirectHosts:
-        - release-assets.githubusercontent.com
+        - github-registry-files.githubusercontent.com
+      basicAuth:
+        username: Ghost-code94
+        passwordRef: env://GH_TOKEN
 ```
 
-Redirects remain disabled when `allowedRedirectHosts` is empty. Every hop must
-use HTTPS, cross-host redirects are limited to the explicit set and default TLS
-port, and the installed bytes must still match `sha256`. GitHub Actions
-artifacts are short-lived authenticated ZIP files and are not suitable runtime
-plugin sources.
+`GH_TOKEN` must have `read:packages` access to the private package. A repository
+Actions secret named `GH_TOKEN` exists only inside that repository's workflow;
+it is not automatically available to a standalone gateway, an embedded API
+process, Fly, ECS, or a local JVM. Inject it into the process environment using
+the runtime's secret manager. Never place the token in `sourceUrl`, checked-in
+configuration, command output, or logs.
+
+GitHub Maven authenticates the initial `maven.pkg.github.com` request and then
+redirects the JAR download to `github-registry-files.githubusercontent.com`.
+That exact destination is allowlisted, but the gateway strips `Authorization`
+from the redirected request instead of sending the package token to the asset
+host. When the checksum-verified JAR is already present, the gateway does not
+make a network request or resolve `passwordRef`; the cached artifact therefore
+needs no token. GitHub Actions artifacts remain unsuitable runtime sources
+because they are short-lived authenticated ZIP files.
 
 The Redis plugin is currently GPL-3.0-only. Keeping it separately installed
 preserves the gateway's Apache-2.0 distribution boundary; review the combined

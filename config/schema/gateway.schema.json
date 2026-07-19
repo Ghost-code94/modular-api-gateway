@@ -69,6 +69,16 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["id", "file", "sha256"],
+      "allOf": [
+        {
+          "if": {
+            "required": ["basicAuth"]
+          },
+          "then": {
+            "required": ["sourceUrl"]
+          }
+        }
+      ],
       "properties": {
         "id": {
           "$ref": "#/$defs/id"
@@ -93,6 +103,25 @@
             "$ref": "#/$defs/host"
           },
           "description": "Exact HTTPS redirect hostnames trusted for this artifact. Redirects remain disabled when empty."
+        },
+        "basicAuth": {
+          "$ref": "#/$defs/pluginArtifactBasicAuth"
+        }
+      }
+    },
+    "pluginArtifactBasicAuth": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["username", "passwordRef"],
+      "properties": {
+        "username": {
+          "type": "string",
+          "pattern": "^(?=.*\\S)[^:\\u0000-\\u001F\\u007F-\\u009F\\u2028\\u2029]+$"
+        },
+        "passwordRef": {
+          "type": "string",
+          "pattern": "^(?=.*\\S)[^\\u0000-\\u001F\\u007F-\\u009F\\u2028\\u2029]+$",
+          "description": "Secret reference resolved only when the artifact must be downloaded."
         }
       }
     },

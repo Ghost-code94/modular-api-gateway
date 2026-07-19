@@ -287,13 +287,20 @@ plugins:
       sha256: "replace-with-real-sha256"
       sourceUrl: https://packages.example.com/external-session-auth-1.2.3-plugin.jar
       allowedRedirectHosts: []
+      basicAuth:
+        username: package-reader
+        passwordRef: env://PLUGIN_PACKAGE_TOKEN
 ```
 
 If `sourceUrl` is omitted, deployment is responsible for placing the JAR in the
 plugin directory. If `sourceUrl` is present and the file is missing, the gateway
 downloads it, verifies the digest, and fails startup on mismatch. Redirects are
 disabled unless every destination hostname is explicitly listed in
-`allowedRedirectHosts` for that artifact.
+`allowedRedirectHosts` for that artifact. Optional `basicAuth` resolves its
+password through the gateway's secret resolver and never puts the credential in
+the URL or YAML. Authentication is not forwarded to a redirect. A verified
+artifact that is already present is loaded without resolving the download
+credential or making a network request.
 
 ### Data-Management Plugin Example
 

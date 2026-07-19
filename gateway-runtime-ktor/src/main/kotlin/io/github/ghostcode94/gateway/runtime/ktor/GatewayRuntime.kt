@@ -172,7 +172,10 @@ private fun GatewayConfig.snapshot(): GatewayConfig = copy(
     plugins = PluginsConfig(
         directory = plugins.directory,
         artifacts = plugins.artifacts.map { artifact ->
-            artifact.copy(allowedRedirectHosts = artifact.allowedRedirectHosts.toSet())
+            artifact.copy(
+                allowedRedirectHosts = artifact.allowedRedirectHosts.toSet(),
+                basicAuth = artifact.basicAuth?.copy(),
+            )
         }.toList(),
     ),
     management = ManagementConfig(

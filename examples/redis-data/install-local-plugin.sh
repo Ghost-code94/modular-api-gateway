@@ -4,9 +4,9 @@ set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 GATEWAY_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
 PLUGIN_ROOT=${REDIS_PLUGIN_DIR:-"$GATEWAY_ROOT/../modular-api-redis-plugin"}
-EXPECTED_COMMIT=${REDIS_PLUGIN_COMMIT:-"2c9ce16990f25b3359b66e32c63008b740d5aa93"}
-PLUGIN_FILE=modular-api-redis-plugin-0.1.0-SNAPSHOT-plugin.jar
-EXPECTED_SHA256=52c5a3dd79b52eff90ab5ca27f5be7650f21f388349bcd3e7b0193295a4d2c6e
+EXPECTED_COMMIT=${REDIS_PLUGIN_COMMIT:-"75ad10e9db97283d639bb5d6afecbcdecd5095d0"}
+PLUGIN_FILE=modular-api-redis-plugin-0.1.0-plugin.jar
+EXPECTED_SHA256=089135764f77eb307ff26637c7a8bc68d70ae2bf2e31ce3e091cb958d4665763
 
 sha256_file() {
     if command -v sha256sum >/dev/null 2>&1; then

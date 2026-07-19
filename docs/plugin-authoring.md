@@ -158,8 +158,11 @@ routes:
 `sourceUrl` is optional. If the target file exists, the gateway verifies and uses it without making a network request. A digest mismatch fails startup and is never repaired by overwriting the file. If the file is absent and `sourceUrl` is present, the stock loader:
 
 - accepts only an absolute HTTPS URL without URL credentials or a fragment;
+- optionally resolves HTTP Basic `passwordRef` through the gateway's secret
+  resolver and sends it only to the initial artifact URL;
 - rejects redirects unless each HTTPS destination hostname is listed in the
   artifact's `allowedRedirectHosts`;
+- strips artifact authentication from every redirected request;
 - follows at most three allowed redirects, only to the default TLS port;
 - uses a 5-second connect timeout and one 30-second overall download deadline;
 - rejects declared or streamed content over 64 MiB;
@@ -167,9 +170,9 @@ routes:
 - verifies SHA-256 before atomically hard-linking the artifact into place without replacement;
 - loads the JAR only after verifying the installed file again.
 
-Without `sourceUrl`, artifact acquisition is an operator/deployment responsibility. Mount a local plugin directory read-only after provisioning when runtime download is not required. A downloadable directory must be writable during acquisition; use filesystem ownership that permits only the gateway process and avoid a shared writable volume.
+Without `sourceUrl`, artifact acquisition is an operator/deployment responsibility. Mount a local plugin directory read-only after provisioning when runtime download is not required. A downloadable directory must be writable during acquisition; use filesystem ownership that permits only the gateway process and avoid a shared writable volume. When a verified artifact is already present, the loader does not resolve download authentication or make a network request.
 
-The loader does not resolve Maven coordinates, Git repositories, transitive dependencies, mutable version aliases, authenticated registries, or registry metadata. It downloads an immutable binary; it never clones source or executes a plugin build. Publish immutable, self-contained JARs and update the filename, URL, redirect allowlist, and digest together.
+The loader does not resolve Maven coordinates, Git repositories, transitive dependencies, mutable version aliases, or registry metadata. It can authenticate an exact binary URL with secret-backed HTTP Basic credentials, but it remains a binary downloader rather than a package manager. It never clones source or executes a plugin build. Publish immutable, self-contained JARs and update the filename, URL, authentication policy, redirect allowlist, and digest together.
 
 ## Minimal provider
 
