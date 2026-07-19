@@ -82,10 +82,12 @@ class EmbeddedGatewayRuntime private constructor(
             path: Path,
             secretResolver: SecretResolver = EnvironmentSecretResolver(),
             parentFirstPackagePrefixes: Collection<String> = emptyList(),
+            childOnlyPackagePrefixes: Collection<String> = emptyList(),
         ): EmbeddedGatewayRuntime = fromConfigFile(
             path = path,
             secretResolver = secretResolver,
             parentFirstPackagePrefixes = parentFirstPackagePrefixes,
+            childOnlyPackagePrefixes = childOnlyPackagePrefixes,
             artifactFetcher = HttpsPluginArtifactFetcher,
         )
 
@@ -93,6 +95,7 @@ class EmbeddedGatewayRuntime private constructor(
             path: Path,
             secretResolver: SecretResolver,
             parentFirstPackagePrefixes: Collection<String>,
+            childOnlyPackagePrefixes: Collection<String>,
             artifactFetcher: PluginArtifactFetcher,
         ): EmbeddedGatewayRuntime {
             val config = GatewayConfigLoader().load(path)
@@ -101,6 +104,7 @@ class EmbeddedGatewayRuntime private constructor(
                 configDirectory = path.toAbsolutePath().parent,
                 secretResolver = secretResolver,
                 parentFirstPackagePrefixes = parentFirstPackagePrefixes,
+                childOnlyPackagePrefixes = childOnlyPackagePrefixes,
                 artifactFetcher = artifactFetcher,
             )
             return try {

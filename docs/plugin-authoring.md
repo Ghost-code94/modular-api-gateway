@@ -4,7 +4,7 @@ Plugins add authentication, rate-limit, key-management, and data-management prov
 
 ## Compatibility contract
 
-Plugins compile against `io.github.ghostcode94.gateway:gateway-spi:0.1.8` and expose one `GatewayPluginProvider` through Java `ServiceLoader`. SPI contract version `5` remains compatible with reviewed plugins compiled against gateway SPI `0.1.7`:
+Plugins compile against `io.github.ghostcode94.gateway:gateway-spi:0.1.9` and expose one `GatewayPluginProvider` through Java `ServiceLoader`. SPI contract version `5` remains compatible with reviewed plugins compiled against gateway SPI `0.1.7`:
 
 ```text
 META-INF/services/io.github.ghostcode94.gateway.spi.GatewayPluginProvider
@@ -173,6 +173,13 @@ routes:
 Without `sourceUrl`, artifact acquisition is an operator/deployment responsibility. Mount a local plugin directory read-only after provisioning when runtime download is not required. A downloadable directory must be writable during acquisition; use filesystem ownership that permits only the gateway process and avoid a shared writable volume. When a verified artifact is already present, the loader does not resolve download authentication or make a network request.
 
 The loader does not resolve Maven coordinates, Git repositories, transitive dependencies, mutable version aliases, or registry metadata. It can authenticate an exact binary URL with secret-backed HTTP Basic credentials, but it remains a binary downloader rather than a package manager. It never clones source or executes a plugin build. Publish immutable, self-contained JARs and update the filename, URL, authentication policy, redirect allowlist, and digest together.
+
+Embedded hosts can declare `childOnlyPackagePrefixes` for dependency families
+owned by a plugin. A class in those packages must exist in the plugin JAR; the
+loader will not satisfy a missing class from the host application. This avoids
+split-package linkage between incompatible versions. Use
+`parentFirstPackagePrefixes` only for a deliberately shared, host-owned API.
+Parent-first takes precedence if the same class matches both policies.
 
 ## Minimal provider
 

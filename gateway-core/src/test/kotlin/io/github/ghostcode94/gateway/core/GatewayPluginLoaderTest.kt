@@ -337,6 +337,67 @@ class GatewayPluginLoaderTest {
         assertEquals(0, fetches)
     }
 
+    @Test
+    fun `ordinary child first loading falls back to a host class missing from the plugin`() {
+        val pluginDirectory = createTempDirectory("gateway-plugin-parent-fallback")
+        val pluginJar = createPluginJar(pluginDirectory.resolve("test-plugin.jar"))
+
+        val loaded = GatewayPluginLoader.load(cachedPluginConfig(pluginDirectory, pluginJar), pluginDirectory)
+        try {
+            assertEquals("host-child", loaded.providers.single().descriptor.version)
+        } finally {
+            loaded.providers.forEach { it.close() }
+            loaded.close()
+        }
+    }
+
+    @Test
+    fun `child only package does not fall back to a host class missing from the plugin`() {
+        val pluginDirectory = createTempDirectory("gateway-plugin-child-only")
+        val pluginJar = createPluginJar(pluginDirectory.resolve("test-plugin.jar"))
+
+        val error = assertFailsWith<ConfigurationException> {
+            GatewayPluginLoader.load(
+                config = cachedPluginConfig(pluginDirectory, pluginJar),
+                configDirectory = pluginDirectory,
+                childOnlyPackagePrefixes = setOf(HostOnlyPluginDependency::class.java.name),
+            )
+        }
+
+        assertTrue(error.message.orEmpty().contains("invalid ServiceLoader declaration"))
+    }
+
+    @Test
+    fun `parent first package takes precedence over an overlapping child only package`() {
+        val pluginDirectory = createTempDirectory("gateway-plugin-parent-precedence")
+        val pluginJar = createPluginJar(pluginDirectory.resolve("test-plugin.jar"))
+        val sharedPrefix = SharedPluginDependency::class.java.name
+
+        val loaded = GatewayPluginLoader.load(
+            config = cachedPluginConfig(pluginDirectory, pluginJar),
+            configDirectory = pluginDirectory,
+            parentFirstPackagePrefixes = setOf(sharedPrefix),
+            childOnlyPackagePrefixes = setOf(sharedPrefix),
+        )
+        try {
+            assertEquals("host-parent", loaded.providers.single().descriptor.version)
+        } finally {
+            loaded.providers.forEach { it.close() }
+            loaded.close()
+        }
+    }
+
+    private fun cachedPluginConfig(pluginDirectory: Path, pluginJar: Path): PluginsConfig = PluginsConfig(
+        directory = pluginDirectory.toString(),
+        artifacts = listOf(
+            PluginArtifactConfig(
+                id = "test-plugin",
+                file = pluginJar.fileName.toString(),
+                sha256 = sha256(pluginJar),
+            ),
+        ),
+    )
+
     private fun basicAuthConfig(
         pluginDirectory: Path,
         sha256: String,
@@ -387,14 +448,10 @@ class GatewayPluginLoaderTest {
 
     private fun createPluginJar(path: Path): Path {
         val implementation = FixtureGatewayPlugin::class.java.name
-        val classEntry = implementation.replace('.', '/') + ".class"
-        val classBytes = checkNotNull(FixtureGatewayPlugin::class.java.classLoader.getResourceAsStream(classEntry))
-            .use { it.readBytes() }
         Files.newOutputStream(path).use { output ->
             JarOutputStream(output).use { jar ->
-                jar.putNextEntry(JarEntry(classEntry))
-                jar.write(classBytes)
-                jar.closeEntry()
+                jar.writeClass(FixtureGatewayPlugin::class.java)
+                jar.writeClass(SharedPluginDependency::class.java)
                 jar.putNextEntry(
                     JarEntry("META-INF/services/io.github.ghostcode94.gateway.spi.GatewayPluginProvider"),
                 )
@@ -405,6 +462,14 @@ class GatewayPluginLoaderTest {
         return path
     }
 
+    private fun JarOutputStream.writeClass(type: Class<*>) {
+        val classEntry = type.name.replace('.', '/') + ".class"
+        val classBytes = checkNotNull(type.classLoader.getResourceAsStream(classEntry)).use { it.readBytes() }
+        putNextEntry(JarEntry(classEntry))
+        write(classBytes)
+        closeEntry()
+    }
+
     private fun sha256(path: Path): String = MessageDigest.getInstance("SHA-256")
         .digest(Files.readAllBytes(path))
         .joinToString("") { byte -> "%02x".format(byte) }
@@ -413,9 +478,18 @@ class GatewayPluginLoaderTest {
 class FixtureGatewayPlugin : GatewayPluginProvider {
     override val descriptor: PluginDescriptor = PluginDescriptor(
         id = "test-plugin",
-        version = "1.0.0",
+        version = "${HostOnlyPluginDependency.version}-${SharedPluginDependency.owner(javaClass.classLoader)}",
         spiVersion = GatewaySpi.VERSION,
         providerTypes = emptySet(),
     )
     override val authenticationProviderFactories: Collection<AuthenticationProviderFactory> = emptyList()
+}
+
+object HostOnlyPluginDependency {
+    val version: String = "host"
+}
+
+object SharedPluginDependency {
+    fun owner(pluginClassLoader: ClassLoader): String =
+        if (javaClass.classLoader === pluginClassLoader) "child" else "parent"
 }

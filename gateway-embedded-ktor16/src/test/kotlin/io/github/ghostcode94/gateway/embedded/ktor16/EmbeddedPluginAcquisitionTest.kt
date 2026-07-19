@@ -73,6 +73,7 @@ class EmbeddedPluginAcquisitionTest {
             path = configPath,
             secretResolver = secretResolver,
             parentFirstPackagePrefixes = emptyList(),
+            childOnlyPackagePrefixes = emptyList(),
             artifactFetcher = fetcher,
         )
         try {

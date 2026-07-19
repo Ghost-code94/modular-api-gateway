@@ -19,7 +19,7 @@ application, then depend on the embedded runtime:
 <dependency>
   <groupId>io.github.ghostcode94.gateway</groupId>
   <artifactId>gateway-embedded-ktor16</artifactId>
-  <version>0.1.8</version>
+  <version>0.1.9</version>
 </dependency>
 ```
 
@@ -47,13 +47,28 @@ reuse, pass package prefixes with `parentFirstPackagePrefixes`:
 ```kotlin
 val runtime = EmbeddedGatewayRuntime.fromConfigFile(
     Path.of("/etc/example/gateway.yaml"),
-    parentFirstPackagePrefixes = setOf("com.example.session.", "io.lettuce."),
+    parentFirstPackagePrefixes = setOf("com.example.session."),
 )
 ```
 
 The default is empty and preserves plugin child-first isolation. Use this only
 for reviewed plugin APIs that must share the host application's client/runtime
 implementation.
+
+If a plugin bundles a dependency family that must never mix with the host's
+version, make that package child-only:
+
+```kotlin
+val runtime = EmbeddedGatewayRuntime.fromConfigFile(
+    Path.of("/etc/example/gateway.yaml"),
+    childOnlyPackagePrefixes = setOf("io.lettuce.", "io.netty."),
+)
+```
+
+Child-only loading tries only the plugin JAR. A missing class therefore fails
+closed instead of falling back to the host. The plugin must bundle the complete
+runtime closure for every child-only package. Built-in shared packages and
+explicit `parentFirstPackagePrefixes` take precedence if the lists overlap.
 
 The middleware stores admission metadata on the call:
 
@@ -133,7 +148,6 @@ Use [examples/session-backed/embedded-gateway.yaml](../examples/session-backed/e
 as the starting point for running gateway policy inside an upstream API process
 rather than as a separate container.
 
-If the host already packages a library also bundled by the plugin, such as a
-Redis client, pass a reviewed `parentFirstPackagePrefixes` entry so embedded
-mode uses one copy of that library. Standalone mode normally needs no such
-override because the plugin artifact carries its own dependencies.
+Use `parentFirstPackagePrefixes` only when the host deliberately owns the
+shared library version. Use `childOnlyPackagePrefixes` when the plugin owns its
+dependency family and mixing it with a host version would be unsafe.

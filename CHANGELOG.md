@@ -32,6 +32,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   release assets.
 - Secret-resolver-backed HTTP Basic authentication for private plugin artifacts,
   with credentials limited to the initial source URL and omitted from redirects.
+- Opt-in child-only package prefixes for embedded plugins, preventing missing
+  dependency classes from falling back to incompatible host versions.
 
 ### Security
 
@@ -47,6 +49,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Request paths are canonicalized before policy selection; ambiguous paths and malformed queries fail with stable `400` responses.
 - Runtime configuration is defensively snapshotted, and secret-bearing SPI values have redacted string forms.
 - Existing mismatched plugin artifacts are never overwritten; downloads are size/time bounded, reject unapproved redirects, and load only after digest verification.
+- Child-only plugin packages fail closed when their artifact runtime closure is
+  incomplete; built-in and explicit parent-first packages retain precedence.
 - Route-injected request header names are always stripped from inbound traffic and their retained secret buffers are erased on shutdown.
 - Cookie-authenticated WebSocket routes reject missing, duplicate, malformed, and unlisted origins before upgrade or upstream connection, and never forward client handshake keys, extensions, or subprotocol offers.
 - Established WebSockets expire after a strict bounded lease and require an authenticated reconnect, limiting stale handshake authorization after logout, expiry, revocation, or role changes.

@@ -80,7 +80,7 @@ the same JVM process.
 <dependency>
   <groupId>io.github.ghostcode94.gateway</groupId>
   <artifactId>gateway-embedded-ktor16</artifactId>
-  <version>0.1.8</version>
+  <version>0.1.9</version>
 </dependency>
 ```
 
@@ -123,6 +123,19 @@ val runtime = EmbeddedGatewayRuntime.fromConfigFile(
 
 Keep this list narrow. The default child-first plugin loading gives better
 isolation between the host and plugin dependencies.
+
+For a dependency family that must remain entirely plugin-owned, prevent a
+missing plugin class from falling back to an incompatible host version:
+
+```kotlin
+val runtime = EmbeddedGatewayRuntime.fromConfigFile(
+    Path.of("/etc/my-api/gateway.yaml"),
+    childOnlyPackagePrefixes = setOf("io.lettuce.", "io.netty.")
+)
+```
+
+Every child-only package must be complete in the plugin artifact. Parent-first
+always wins when the same class matches both policies.
 
 ### Route Metadata
 
