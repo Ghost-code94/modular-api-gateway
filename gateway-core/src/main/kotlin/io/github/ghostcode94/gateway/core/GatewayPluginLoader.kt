@@ -323,12 +323,14 @@ object GatewayPluginLoader {
         config: PluginsConfig,
         configDirectory: Path,
         parentFirstPackagePrefixes: Collection<String> = emptyList(),
+        childOnlyPackagePrefixes: Collection<String> = emptyList(),
         artifactFetcher: PluginArtifactFetcher = HttpsPluginArtifactFetcher,
     ): LoadedGatewayPlugins = loadInternal(
         config = config,
         configDirectory = configDirectory,
         secretResolver = EnvironmentSecretResolver(),
         parentFirstPackagePrefixes = parentFirstPackagePrefixes,
+        childOnlyPackagePrefixes = childOnlyPackagePrefixes,
         artifactFetcher = artifactFetcher,
     )
 
@@ -337,12 +339,14 @@ object GatewayPluginLoader {
         configDirectory: Path,
         secretResolver: SecretResolver,
         parentFirstPackagePrefixes: Collection<String> = emptyList(),
+        childOnlyPackagePrefixes: Collection<String> = emptyList(),
         artifactFetcher: PluginArtifactFetcher = HttpsPluginArtifactFetcher,
     ): LoadedGatewayPlugins = loadInternal(
         config = config,
         configDirectory = configDirectory,
         secretResolver = secretResolver,
         parentFirstPackagePrefixes = parentFirstPackagePrefixes,
+        childOnlyPackagePrefixes = childOnlyPackagePrefixes,
         artifactFetcher = artifactFetcher,
     )
 
@@ -351,6 +355,7 @@ object GatewayPluginLoader {
         configDirectory: Path,
         secretResolver: SecretResolver,
         parentFirstPackagePrefixes: Collection<String>,
+        childOnlyPackagePrefixes: Collection<String>,
         artifactFetcher: PluginArtifactFetcher,
     ): LoadedGatewayPlugins {
         if (config.artifacts.isEmpty()) return LoadedGatewayPlugins.empty()
@@ -395,6 +400,7 @@ object GatewayPluginLoader {
                     arrayOf(jar.toUri().toURL()),
                     GatewayPluginProvider::class.java.classLoader,
                     parentFirstPackagePrefixes.toList(),
+                    childOnlyPackagePrefixes.toList(),
                 )
                 classLoaders += classLoader
                 val discovered = discoverFromJar(jar, classLoader, artifact.id, errors)
@@ -704,6 +710,7 @@ private class PluginClassLoader(
     urls: Array<java.net.URL>,
     parent: ClassLoader,
     private val parentFirstPackagePrefixes: List<String>,
+    private val childOnlyPackagePrefixes: List<String>,
 ) : URLClassLoader(urls, parent) {
     override fun loadClass(name: String, resolve: Boolean): Class<*> = synchronized(getClassLoadingLock(name)) {
         findLoadedClass(name)?.let { return@synchronized it }
@@ -714,10 +721,11 @@ private class PluginClassLoader(
             name.startsWith("org.slf4j.") ||
             name.startsWith("io.github.ghostcode94.gateway.spi.") ||
             parentFirstPackagePrefixes.any { prefix -> name.startsWith(prefix) }
-        val loaded = if (parentFirst) {
-            super.loadClass(name, false)
-        } else {
-            runCatching { findClass(name) }.getOrElse { super.loadClass(name, false) }
+        val childOnly = childOnlyPackagePrefixes.any { prefix -> name.startsWith(prefix) }
+        val loaded = when {
+            parentFirst -> super.loadClass(name, false)
+            childOnly -> findClass(name)
+            else -> runCatching { findClass(name) }.getOrElse { super.loadClass(name, false) }
         }
         if (resolve) resolveClass(loaded)
         loaded
