@@ -9,7 +9,7 @@ Use it to:
 - make public routes explicit by host, path prefix, and HTTP method;
 - reject unknown hosts, routes, methods, unsafe paths, and oversized requests;
 - authenticate with built-in API keys or checksum-pinned plugins;
-- load plugin-owned session, rate-limit, and key-management providers;
+- load plugin-owned session, rate-limit, key-management, and data-management providers;
 - protect WebSocket upgrades with the same host, route, origin, and auth model;
 - expose liveness/readiness checks that include active plugin health;
 - keep route/security policy in configuration instead of scattering it across
@@ -44,6 +44,7 @@ gateway process that can sit in front of one or more upstream services.
 - Plugin lifecycle, startup validation, readiness, and shutdown.
 - Optional plugin-owned rate-limit providers exposed to embedded hosts.
 - Optional plugin-owned key-management providers exposed to embedded hosts.
+- Optional plugin-owned data-management providers exposed to embedded hosts.
 - WebSocket admission and standalone proxy support for configured routes.
 - Defensive header stripping and request ID handling.
 - Liveness and readiness endpoints.
@@ -67,8 +68,8 @@ In embedded mode:
 - each request is admitted or rejected before route handlers run;
 - accepted requests continue into the host application's normal routes;
 - generic gateway identity metadata is attached to the Ktor call;
-- configured rate-limit and key-management providers are available through the
-  embedded runtime.
+- configured rate-limit, key-management, and data-management providers are
+  available through the embedded runtime.
 
 Embedded mode does not proxy to the host application. It is middleware inside
 the same JVM process.
@@ -79,7 +80,7 @@ the same JVM process.
 <dependency>
   <groupId>io.github.ghostcode94.gateway</groupId>
   <artifactId>gateway-embedded-ktor16</artifactId>
-  <version>0.1.7</version>
+  <version>0.1.8</version>
 </dependency>
 ```
 
@@ -267,6 +268,7 @@ core. A plugin can provide:
 - auth providers;
 - rate-limit providers;
 - key-management providers;
+- data-management providers;
 - health contributors;
 - optional host-facing operations, such as session issue or revocation helpers.
 
@@ -284,11 +286,50 @@ plugins:
       file: external-session-auth-1.2.3-plugin.jar
       sha256: "replace-with-real-sha256"
       sourceUrl: https://packages.example.com/external-session-auth-1.2.3-plugin.jar
+      allowedRedirectHosts: []
+      basicAuth:
+        username: package-reader
+        passwordRef: env://PLUGIN_PACKAGE_TOKEN
 ```
 
 If `sourceUrl` is omitted, deployment is responsible for placing the JAR in the
 plugin directory. If `sourceUrl` is present and the file is missing, the gateway
-downloads it, verifies the digest, and fails startup on mismatch.
+downloads it, verifies the digest, and fails startup on mismatch. Redirects are
+disabled unless every destination hostname is explicitly listed in
+`allowedRedirectHosts` for that artifact. Optional `basicAuth` resolves its
+password through the gateway's secret resolver and never puts the credential in
+the URL or YAML. Authentication is not forwarded to a redirect. A verified
+artifact that is already present is loaded without resolving the download
+credential or making a network request.
+
+### Data-Management Plugin Example
+
+Data-management plugins expose generic byte-oriented operations to embedded
+hosts without exposing their storage client or key implementation:
+
+```yaml
+plugins:
+  directory: ./plugins
+  artifacts:
+    - id: external-data-plugin
+      file: external-data-plugin-1.0.0-plugin.jar
+      sha256: "replace-with-real-sha256"
+
+dataManagement:
+  providers:
+    application-cache:
+      type: external-data
+      options:
+        endpointRef: env://DATA_ENDPOINT
+        namespace: application
+```
+
+An embedded host calls
+`runtime.dataManagementOperations("application-cache")`. The stock standalone
+gateway starts the provider and includes its health in readiness, but does not
+turn storage operations into public HTTP endpoints. See the
+[Redis data development example](examples/redis-data/README.md) for a concrete,
+separately installed plugin flow.
 
 ### Session-Backed Auth Example
 
@@ -369,7 +410,8 @@ Choose standalone mode when:
 - SHA-256 pins make plugin artifacts explicit and auditable.
 - Embedded mode gives Ktor services gateway admission without another hop.
 - Standalone mode supports non-Ktor upstreams through HTTP proxying.
-- The SPI keeps auth, health, rate-limit, and key-management extensions generic.
+- The SPI keeps auth, health, rate-limit, key-management, and data-management
+  extensions generic.
 - Domain authorization remains in the domain service where product context
   exists.
 

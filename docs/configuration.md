@@ -96,13 +96,14 @@ A runnable container-oriented example is available at [examples/basic/gateway.ya
 | --- | --- | --- | --- |
 | `version` | Yes | None | Must be integer `1`. |
 | `service` | Yes | None | Process identity and environment label. |
-| `plugins` | No | `directory: plugins`, no artifacts | Integrity-pinned authentication plugin artifacts. |
+| `plugins` | No | `directory: plugins`, no artifacts | Integrity-pinned plugin artifacts. |
 | `server` | No | See below | Listener configuration. |
 | `management` | No | See below | Health paths and additional accepted hosts. |
 | `security` | No | See below | Request declaration limit and response headers. |
 | `auth` | No | Empty providers | Authentication provider definitions. |
 | `rateLimit` | No | Empty providers | Optional plugin-owned rate-limit provider definitions for embedded hosts. |
 | `keyManagement` | No | Empty providers | Optional plugin-owned key-management provider definitions for embedded hosts. |
+| `dataManagement` | No | Empty providers | Optional plugin-owned data-management provider definitions for embedded hosts. |
 | `routes` | No | Empty list | Ordered source route definitions; runtime compiles by longest path prefix. |
 
 Use an explicit `routes: []` when intentionally starting a management-only process.
@@ -122,8 +123,21 @@ Each artifact has:
 | `file` | Yes | One `.jar` filename with no path segments. |
 | `sha256` | Yes | Exactly 64 lowercase hexadecimal characters. |
 | `sourceUrl` | No | Absolute HTTPS URL without credentials or fragment, used only when `file` is absent. |
+| `allowedRedirectHosts` | No | Exact hostnames permitted as HTTPS redirect destinations for this artifact. Empty disables redirects. Requires `sourceUrl`. |
+| `basicAuth` | No | HTTP Basic credentials for the exact `sourceUrl`. Requires `sourceUrl`, a non-secret `username`, and a secret-resolver `passwordRef`. |
 
-An existing artifact is verified and never downloaded again. An existing digest mismatch fails startup and is not overwritten. For an absent artifact with `sourceUrl`, the stock loader disables redirects, uses 5-second connect and 30-second request deadlines, caps content at 64 MiB, verifies a temporary file, and atomically moves it into place without replacement. An absent artifact without `sourceUrl` is a startup error.
+An existing artifact is verified and never downloaded again. It does not require a download credential, resolve `basicAuth.passwordRef`, or make a network request. An existing digest mismatch fails startup and is not overwritten. For an absent artifact with `sourceUrl`, the stock loader uses a 5-second connect timeout and one 30-second overall download deadline, caps content at 64 MiB, verifies a temporary file, and atomically hard-links it into place without replacement. The plugin directory must therefore support same-filesystem hard links. Redirects are disabled by default. When explicitly enabled, at most three redirects are accepted; every destination must remain HTTPS, use the default TLS port, and match an exact `allowedRedirectHosts` entry. Basic authentication is sent only for the initial artifact request and is stripped from every redirected request. An absent artifact without `sourceUrl` is a startup error.
+
+The executable resolver accepts `env://NAME` for `basicAuth.passwordRef`. Keep
+the token in the standalone or embedded process environment and inject it with
+the deployment's secret manager. A GitHub Actions repository secret is scoped
+to workflow jobs and does not automatically become a Fly secret, ECS task
+secret, container environment variable, or local JVM environment variable.
+
+An embedding application that injects a custom `PluginArtifactFetcher` can use
+an artifact redirect allowlist only when that fetcher implements
+`RedirectAwarePluginArtifactFetcher`; otherwise startup fails closed rather
+than silently discarding the configured policy.
 
 Every JAR must expose exactly one `GatewayPluginProvider` through `ServiceLoader`, match the configured ID, target the current SPI version, and accurately declare its provider factory types. See [Plugin authoring](plugin-authoring.md).
 

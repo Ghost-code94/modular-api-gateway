@@ -199,6 +199,27 @@ class GatewayConfigValidator {
                     errors += "plugin artifact '${artifact.id}' sourceUrl must be an absolute HTTPS URL without credentials or fragment"
                 }
             }
+            if (artifact.sourceUrl == null && artifact.allowedRedirectHosts.isNotEmpty()) {
+                errors += "plugin artifact '${artifact.id}' allowedRedirectHosts requires sourceUrl"
+            }
+            artifact.allowedRedirectHosts.forEach { host ->
+                validateHost("plugin artifact '${artifact.id}' allowed redirect host", host, errors)
+            }
+            artifact.basicAuth?.let { basicAuth ->
+                if (artifact.sourceUrl == null) {
+                    errors += "plugin artifact '${artifact.id}' basicAuth requires sourceUrl"
+                }
+                if (
+                    basicAuth.username.isBlank() ||
+                    basicAuth.username.containsUnsafeControl() ||
+                    ':' in basicAuth.username
+                ) {
+                    errors += "plugin artifact '${artifact.id}' basicAuth.username must be nonblank, single-line, and must not contain ':'"
+                }
+                if (basicAuth.passwordRef.isBlank() || basicAuth.passwordRef.containsUnsafeControl()) {
+                    errors += "plugin artifact '${artifact.id}' basicAuth.passwordRef requires a valid secret reference"
+                }
+            }
         }
 
         validatePath("management.livePath", config.management.livePath, errors)

@@ -16,7 +16,9 @@ import io.github.ghostcode94.gateway.core.ApiKeyAuthenticationProviderFactory
 import io.github.ghostcode94.gateway.core.EnvironmentSecretResolver
 import io.github.ghostcode94.gateway.core.GatewayComponents
 import io.github.ghostcode94.gateway.core.GatewayPluginLoader
+import io.github.ghostcode94.gateway.core.HttpsPluginArtifactFetcher
 import io.github.ghostcode94.gateway.core.LoadedGatewayPlugins
+import io.github.ghostcode94.gateway.core.PluginArtifactFetcher
 import io.github.ghostcode94.gateway.core.RouteTable
 import io.github.ghostcode94.gateway.spi.DataManagementOperations
 import io.github.ghostcode94.gateway.spi.GatewayPluginProvider
@@ -80,12 +82,26 @@ class EmbeddedGatewayRuntime private constructor(
             path: Path,
             secretResolver: SecretResolver = EnvironmentSecretResolver(),
             parentFirstPackagePrefixes: Collection<String> = emptyList(),
+        ): EmbeddedGatewayRuntime = fromConfigFile(
+            path = path,
+            secretResolver = secretResolver,
+            parentFirstPackagePrefixes = parentFirstPackagePrefixes,
+            artifactFetcher = HttpsPluginArtifactFetcher,
+        )
+
+        fun fromConfigFile(
+            path: Path,
+            secretResolver: SecretResolver,
+            parentFirstPackagePrefixes: Collection<String>,
+            artifactFetcher: PluginArtifactFetcher,
         ): EmbeddedGatewayRuntime {
             val config = GatewayConfigLoader().load(path)
             val loaded = GatewayPluginLoader.load(
-                config.plugins,
-                path.toAbsolutePath().parent,
+                config = config.plugins,
+                configDirectory = path.toAbsolutePath().parent,
+                secretResolver = secretResolver,
                 parentFirstPackagePrefixes = parentFirstPackagePrefixes,
+                artifactFetcher = artifactFetcher,
             )
             return try {
                 create(config, secretResolver, loaded.providers, loaded)
@@ -205,7 +221,12 @@ class EmbeddedGatewayRuntime private constructor(
 private fun GatewayConfig.snapshot(): GatewayConfig = copy(
     plugins = PluginsConfig(
         directory = plugins.directory,
-        artifacts = plugins.artifacts.map { it.copy() }.toList(),
+        artifacts = plugins.artifacts.map { artifact ->
+            artifact.copy(
+                allowedRedirectHosts = artifact.allowedRedirectHosts.toSet(),
+                basicAuth = artifact.basicAuth?.copy(),
+            )
+        }.toList(),
     ),
     management = ManagementConfig(
         livePath = management.livePath,

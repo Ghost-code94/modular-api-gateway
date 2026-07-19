@@ -1,22 +1,27 @@
 package io.github.ghostcode94.gateway.core
 
 import io.github.ghostcode94.gateway.config.ConfigurationException
+import io.github.ghostcode94.gateway.config.PluginArtifactBasicAuthConfig
 import io.github.ghostcode94.gateway.config.PluginArtifactConfig
 import io.github.ghostcode94.gateway.config.PluginsConfig
 import io.github.ghostcode94.gateway.spi.AuthenticationProviderFactory
 import io.github.ghostcode94.gateway.spi.GatewayPluginProvider
 import io.github.ghostcode94.gateway.spi.GatewaySpi
 import io.github.ghostcode94.gateway.spi.PluginDescriptor
+import io.github.ghostcode94.gateway.spi.SecretResolver
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.net.URI
 import java.security.MessageDigest
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class GatewayPluginLoaderTest {
@@ -86,6 +91,299 @@ class GatewayPluginLoaderTest {
         assertTrue(error.message.orEmpty().contains("failed SHA-256 verification"))
         assertTrue(Files.isRegularFile(cachedJar))
     }
+
+    @Test
+    fun `does not replace an artifact created while its download is in progress`() {
+        val sourceDirectory = createTempDirectory("gateway-plugin-race-source")
+        val pluginDirectory = createTempDirectory("gateway-plugin-race-cache")
+        val sourceJar = createPluginJar(sourceDirectory.resolve("source.jar"))
+        val target = pluginDirectory.resolve("test-plugin.jar")
+        val concurrentContent = "concurrently-created-artifact".toByteArray()
+        val config = PluginsConfig(
+            directory = pluginDirectory.toString(),
+            artifacts = listOf(
+                PluginArtifactConfig(
+                    id = "test-plugin",
+                    file = target.fileName.toString(),
+                    sha256 = sha256(sourceJar),
+                    sourceUrl = "https://plugins.example.test/test-plugin.jar",
+                ),
+            ),
+        )
+
+        val error = assertFailsWith<ConfigurationException> {
+            GatewayPluginLoader.load(config, pluginDirectory) { _, destination, _ ->
+                Files.copy(sourceJar, destination, StandardCopyOption.REPLACE_EXISTING)
+                Files.write(target, concurrentContent)
+            }
+        }
+
+        assertTrue(error.message.orEmpty().contains("failed SHA-256 verification"))
+        assertContentEquals(concurrentContent, Files.readAllBytes(target))
+    }
+
+    @Test
+    fun `passes an artifact redirect allowlist only to a redirect aware fetcher`() {
+        val sourceDirectory = createTempDirectory("gateway-plugin-redirect-source")
+        val pluginDirectory = createTempDirectory("gateway-plugin-redirect-cache")
+        val sourceJar = createPluginJar(sourceDirectory.resolve("source.jar"))
+        val expectedHosts = setOf("release-assets.githubusercontent.com")
+        var receivedHosts: Set<String>? = null
+        val fetcher = object : RedirectAwarePluginArtifactFetcher {
+            override fun fetch(sourceUrl: URI, destination: Path, maxBytes: Long) {
+                error("redirect-aware overload must be used")
+            }
+
+            override fun fetch(
+                sourceUrl: URI,
+                destination: Path,
+                maxBytes: Long,
+                allowedRedirectHosts: Set<String>,
+            ) {
+                receivedHosts = allowedRedirectHosts
+                Files.copy(sourceJar, destination, StandardCopyOption.REPLACE_EXISTING)
+            }
+        }
+        val config = PluginsConfig(
+            directory = pluginDirectory.toString(),
+            artifacts = listOf(
+                PluginArtifactConfig(
+                    id = "test-plugin",
+                    file = "test-plugin.jar",
+                    sha256 = sha256(sourceJar),
+                    sourceUrl = "https://github.com/example/plugin/releases/download/v1/plugin.jar",
+                    allowedRedirectHosts = expectedHosts,
+                ),
+            ),
+        )
+
+        val loaded = GatewayPluginLoader.load(
+            config = config,
+            configDirectory = pluginDirectory,
+            artifactFetcher = fetcher,
+        )
+        loaded.providers.forEach { it.close() }
+        loaded.close()
+
+        assertEquals(expectedHosts, receivedHosts)
+    }
+
+    @Test
+    fun `fails closed when a legacy fetcher cannot enforce configured redirect policy`() {
+        val pluginDirectory = createTempDirectory("gateway-plugin-legacy-fetcher")
+        var fetches = 0
+        val config = PluginsConfig(
+            directory = pluginDirectory.toString(),
+            artifacts = listOf(
+                PluginArtifactConfig(
+                    id = "test-plugin",
+                    file = "test-plugin.jar",
+                    sha256 = "0".repeat(64),
+                    sourceUrl = "https://github.com/example/plugin/releases/download/v1/plugin.jar",
+                    allowedRedirectHosts = setOf("release-assets.githubusercontent.com"),
+                ),
+            ),
+        )
+
+        val error = assertFailsWith<ConfigurationException> {
+            GatewayPluginLoader.load(config, pluginDirectory) { _, _, _ -> fetches++ }
+        }
+
+        assertEquals(0, fetches)
+        assertTrue(error.message.orEmpty().contains("requires a redirect-aware artifact fetcher"))
+    }
+
+    @Test
+    fun `resolves basic auth for a missing artifact and clears the resolved password`() {
+        val sourceDirectory = createTempDirectory("gateway-plugin-basic-source")
+        val pluginDirectory = createTempDirectory("gateway-plugin-basic-cache")
+        val sourceJar = createPluginJar(sourceDirectory.resolve("source.jar"))
+        val resolvedPassword = "package-token".toCharArray()
+        val expectedHosts = setOf("github-registry-files.githubusercontent.com")
+        var receivedPassword: CharArray? = null
+        var receivedUsername: String? = null
+        var receivedHosts: Set<String>? = null
+        val fetcher = object : BasicAuthPluginArtifactFetcher {
+            override fun fetch(sourceUrl: URI, destination: Path, maxBytes: Long) {
+                error("basic-auth overload must be used")
+            }
+
+            override fun fetch(
+                sourceUrl: URI,
+                destination: Path,
+                maxBytes: Long,
+                allowedRedirectHosts: Set<String>,
+            ) {
+                error("basic-auth overload must be used")
+            }
+
+            override fun fetch(
+                sourceUrl: URI,
+                destination: Path,
+                maxBytes: Long,
+                allowedRedirectHosts: Set<String>,
+                username: String,
+                password: CharArray,
+            ) {
+                receivedUsername = username
+                receivedPassword = password
+                receivedHosts = allowedRedirectHosts
+                Files.copy(sourceJar, destination, StandardCopyOption.REPLACE_EXISTING)
+            }
+        }
+        val config = basicAuthConfig(pluginDirectory, sha256(sourceJar), expectedHosts)
+
+        val loaded = GatewayPluginLoader.load(
+            config = config,
+            configDirectory = pluginDirectory,
+            secretResolver = SecretResolver { resolvedPassword },
+            artifactFetcher = fetcher,
+        )
+        loaded.providers.forEach { it.close() }
+        loaded.close()
+
+        assertEquals("Ghost-code94", receivedUsername)
+        assertEquals(expectedHosts, receivedHosts)
+        assertSame(resolvedPassword, receivedPassword)
+        assertTrue(resolvedPassword.all { it == '\u0000' })
+    }
+
+    @Test
+    fun `rejects an unresolved basic auth password without invoking the fetcher`() {
+        val pluginDirectory = createTempDirectory("gateway-plugin-basic-unresolved")
+        var fetches = 0
+        val fetcher = recordingBasicAuthFetcher { fetches++ }
+
+        val error = assertFailsWith<ConfigurationException> {
+            GatewayPluginLoader.load(
+                config = basicAuthConfig(pluginDirectory, "0".repeat(64)),
+                configDirectory = pluginDirectory,
+                secretResolver = SecretResolver { null },
+                artifactFetcher = fetcher,
+            )
+        }
+
+        assertEquals(0, fetches)
+        assertTrue(error.message.orEmpty().contains("password could not be resolved"))
+    }
+
+    @Test
+    fun `rejects and clears blank or control bearing basic auth passwords`() {
+        listOf(
+            CharArray(0),
+            "   ".toCharArray(),
+            "package-token\n".toCharArray(),
+        ).forEach { resolvedPassword ->
+            val pluginDirectory = createTempDirectory("gateway-plugin-basic-invalid")
+            var fetches = 0
+            val error = assertFailsWith<ConfigurationException> {
+                GatewayPluginLoader.load(
+                    config = basicAuthConfig(pluginDirectory, "0".repeat(64)),
+                    configDirectory = pluginDirectory,
+                    secretResolver = SecretResolver { resolvedPassword },
+                    artifactFetcher = recordingBasicAuthFetcher { fetches++ },
+                )
+            }
+
+            assertEquals(0, fetches)
+            assertTrue(error.message.orEmpty().contains("password is not usable"))
+            assertTrue(resolvedPassword.all { it == '\u0000' })
+        }
+    }
+
+    @Test
+    fun `fails closed before resolving auth when a custom fetcher is not basic auth capable`() {
+        val pluginDirectory = createTempDirectory("gateway-plugin-basic-legacy")
+        var resolutions = 0
+        var fetches = 0
+
+        val error = assertFailsWith<ConfigurationException> {
+            GatewayPluginLoader.load(
+                config = basicAuthConfig(pluginDirectory, "0".repeat(64)),
+                configDirectory = pluginDirectory,
+                secretResolver = SecretResolver {
+                    resolutions++
+                    "package-token".toCharArray()
+                },
+                artifactFetcher = PluginArtifactFetcher { _, _, _ -> fetches++ },
+            )
+        }
+
+        assertEquals(0, resolutions)
+        assertEquals(0, fetches)
+        assertTrue(error.message.orEmpty().contains("requires a basic-auth-capable artifact fetcher"))
+    }
+
+    @Test
+    fun `does not resolve basic auth or fetch when the pinned artifact is cached`() {
+        val pluginDirectory = createTempDirectory("gateway-plugin-basic-cached")
+        val cachedJar = createPluginJar(pluginDirectory.resolve("test-plugin.jar"))
+        var resolutions = 0
+        var fetches = 0
+
+        val loaded = GatewayPluginLoader.load(
+            config = basicAuthConfig(pluginDirectory, sha256(cachedJar)),
+            configDirectory = pluginDirectory,
+            secretResolver = SecretResolver {
+                resolutions++
+                error("a cached artifact must not resolve its acquisition secret")
+            },
+            artifactFetcher = PluginArtifactFetcher { _, _, _ -> fetches++ },
+        )
+        loaded.providers.forEach { it.close() }
+        loaded.close()
+
+        assertEquals(0, resolutions)
+        assertEquals(0, fetches)
+    }
+
+    private fun basicAuthConfig(
+        pluginDirectory: Path,
+        sha256: String,
+        allowedRedirectHosts: Set<String> = setOf("github-registry-files.githubusercontent.com"),
+    ): PluginsConfig = PluginsConfig(
+        directory = pluginDirectory.toString(),
+        artifacts = listOf(
+            PluginArtifactConfig(
+                id = "test-plugin",
+                file = "test-plugin.jar",
+                sha256 = sha256,
+                sourceUrl = "https://maven.pkg.github.com/example/plugin/test-plugin.jar",
+                allowedRedirectHosts = allowedRedirectHosts,
+                basicAuth = PluginArtifactBasicAuthConfig(
+                    username = "Ghost-code94",
+                    passwordRef = "test://package-token",
+                ),
+            ),
+        ),
+    )
+
+    private fun recordingBasicAuthFetcher(onFetch: () -> Unit): BasicAuthPluginArtifactFetcher =
+        object : BasicAuthPluginArtifactFetcher {
+            override fun fetch(sourceUrl: URI, destination: Path, maxBytes: Long) {
+                error("basic-auth overload must be used")
+            }
+
+            override fun fetch(
+                sourceUrl: URI,
+                destination: Path,
+                maxBytes: Long,
+                allowedRedirectHosts: Set<String>,
+            ) {
+                error("basic-auth overload must be used")
+            }
+
+            override fun fetch(
+                sourceUrl: URI,
+                destination: Path,
+                maxBytes: Long,
+                allowedRedirectHosts: Set<String>,
+                username: String,
+                password: CharArray,
+            ) {
+                onFetch()
+            }
+        }
 
     private fun createPluginJar(path: Path): Path {
         val implementation = FixtureGatewayPlugin::class.java.name

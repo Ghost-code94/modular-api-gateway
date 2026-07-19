@@ -113,6 +113,148 @@ class GatewayConfigLoaderTest {
     }
 
     @Test
+    fun `redirect hosts are explicit validated artifact policy`() {
+        val valid = GatewayConfig(
+            version = 1,
+            service = ServiceConfig("test"),
+            plugins = PluginsConfig(
+                artifacts = listOf(
+                    PluginArtifactConfig(
+                        id = "test-plugin",
+                        file = "test-plugin.jar",
+                        sha256 = "0".repeat(64),
+                        sourceUrl = "https://github.com/example/plugin/releases/download/v1/plugin.jar",
+                        allowedRedirectHosts = setOf("release-assets.githubusercontent.com"),
+                    ),
+                ),
+            ),
+        )
+
+        GatewayConfigValidator().validateBase(valid)
+
+        val withoutSource = valid.copy(
+            plugins = PluginsConfig(
+                artifacts = listOf(
+                    valid.plugins.artifacts.single().copy(sourceUrl = null),
+                ),
+            ),
+        )
+        val missingSourceError = assertFailsWith<ConfigurationException> {
+            GatewayConfigValidator().validateBase(withoutSource)
+        }
+        assertTrue(missingSourceError.message.orEmpty().contains("allowedRedirectHosts requires sourceUrl"))
+
+        val invalidHost = valid.copy(
+            plugins = PluginsConfig(
+                artifacts = listOf(
+                    valid.plugins.artifacts.single().copy(
+                        allowedRedirectHosts = setOf("https://release-assets.githubusercontent.com"),
+                    ),
+                ),
+            ),
+        )
+        val invalidHostError = assertFailsWith<ConfigurationException> {
+            GatewayConfigValidator().validateBase(invalidHost)
+        }
+        assertTrue(invalidHostError.message.orEmpty().contains("allowed redirect host"))
+    }
+
+    @Test
+    fun `loads immutable secret referenced basic authentication for a plugin artifact`() {
+        val path = createTempFile(suffix = ".yaml")
+        path.writeText(
+            """
+            version: 1
+            service:
+              name: authenticated-plugin-test
+            plugins:
+              artifacts:
+                - id: private-plugin
+                  file: private-plugin-1.0.0.jar
+                  sha256: ${"0".repeat(64)}
+                  sourceUrl: https://packages.example.test/private-plugin-1.0.0.jar
+                  basicAuth:
+                    username: package-reader
+                    passwordRef: env://PACKAGE_TOKEN
+            """.trimIndent(),
+        )
+
+        val artifact = GatewayConfigLoader(emptyMap()).load(path).plugins.artifacts.single()
+
+        assertEquals(
+            PluginArtifactBasicAuthConfig(
+                username = "package-reader",
+                passwordRef = "env://PACKAGE_TOKEN",
+            ),
+            artifact.basicAuth,
+        )
+        Files.deleteIfExists(path)
+    }
+
+    @Test
+    fun `validates plugin artifact basic authentication independently of secret resolution`() {
+        val validArtifact = PluginArtifactConfig(
+            id = "private-plugin",
+            file = "private-plugin.jar",
+            sha256 = "0".repeat(64),
+            sourceUrl = "https://packages.example.test/private-plugin.jar",
+            basicAuth = PluginArtifactBasicAuthConfig(
+                username = "package-reader",
+                passwordRef = "env://PACKAGE_TOKEN",
+            ),
+        )
+        GatewayConfigValidator().validateBase(
+            GatewayConfig(
+                version = 1,
+                service = ServiceConfig("test"),
+                plugins = PluginsConfig(artifacts = listOf(validArtifact)),
+            ),
+        )
+
+        val invalidArtifacts = listOf(
+            validArtifact.copy(sourceUrl = null),
+            validArtifact.copy(
+                basicAuth = validArtifact.basicAuth?.copy(username = ""),
+            ),
+            validArtifact.copy(
+                basicAuth = validArtifact.basicAuth?.copy(username = "package:reader"),
+            ),
+            validArtifact.copy(
+                basicAuth = validArtifact.basicAuth?.copy(username = "package\nreader"),
+            ),
+            validArtifact.copy(
+                basicAuth = validArtifact.basicAuth?.copy(passwordRef = " \t"),
+            ),
+            validArtifact.copy(
+                basicAuth = validArtifact.basicAuth?.copy(passwordRef = "env://PACKAGE\rTOKEN"),
+            ),
+        )
+
+        invalidArtifacts.forEach { artifact ->
+            assertFailsWith<ConfigurationException> {
+                GatewayConfigValidator().validateBase(
+                    GatewayConfig(
+                        version = 1,
+                        service = ServiceConfig("test"),
+                        plugins = PluginsConfig(artifacts = listOf(artifact)),
+                    ),
+                )
+            }
+        }
+
+        val withoutSourceError = assertFailsWith<ConfigurationException> {
+            GatewayConfigValidator().validateBase(
+                GatewayConfig(
+                    version = 1,
+                    service = ServiceConfig("test"),
+                    plugins = PluginsConfig(artifacts = listOf(invalidArtifacts.first())),
+                ),
+            )
+        }
+        assertTrue(withoutSourceError.message.orEmpty().contains("basicAuth requires sourceUrl"))
+    }
+
+    @Test
     fun `loads strict yaml and applies supported environment overrides`() {
         val path = createTempFile(suffix = ".yaml")
         path.writeText(validYaml)

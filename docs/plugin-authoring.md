@@ -4,7 +4,7 @@ Plugins add authentication, rate-limit, key-management, and data-management prov
 
 ## Compatibility contract
 
-Plugins compile against `io.github.ghostcode94.gateway:gateway-spi:0.1.7` and expose one `GatewayPluginProvider` through Java `ServiceLoader`:
+Plugins compile against `io.github.ghostcode94.gateway:gateway-spi:0.1.8` and expose one `GatewayPluginProvider` through Java `ServiceLoader`. SPI contract version `5` remains compatible with reviewed plugins compiled against gateway SPI `0.1.7`:
 
 ```text
 META-INF/services/io.github.ghostcode94.gateway.spi.GatewayPluginProvider
@@ -66,7 +66,7 @@ data class CredentialDisposition(
 )
 ```
 
-`GatewayPluginProvider.start()` and `close()` default to no-ops. After validating the full configuration, the runtime starts only plugins that export a provider type referenced by route auth policies, rate-limit providers, or key-management providers. It creates only those referenced/configured provider bindings. Unused configured providers do not open clients and neither their binding health nor their plugin module health contributes to readiness. Normal shutdown closes binding resources in reverse creation order, then every discovered plugin provider in reverse load order. A startup failure also closes providers that were discovered but not started. Implement `close()` so it is safe after partial initialization.
+`GatewayPluginProvider.start()` and `close()` default to no-ops. After validating the full configuration, the runtime starts only plugins that export a provider type referenced by route auth policies or by configured rate-limit, key-management, or data-management providers. It creates route-referenced auth bindings and every explicitly configured non-auth binding. An installed artifact with no referenced/configured provider stays inert until final cleanup. Normal shutdown closes binding resources in reverse creation order, then every discovered plugin provider in reverse load order. A startup failure also closes providers that were discovered but not started. Implement `close()` so it is safe after partial initialization.
 
 The descriptor `spiVersion` must equal `GatewaySpi.VERSION`. Its `id` must match the artifact ID in gateway configuration. `providerTypes`, `rateLimitProviderTypes`, `keyManagementProviderTypes`, and `dataManagementProviderTypes` must exactly match the types exposed by their factory collections. Duplicate plugin IDs or factory types fail startup.
 
@@ -116,7 +116,7 @@ The disposition is metadata, not a credential parser. The authenticator must ind
 
 ## Health
 
-A plugin may expose module-wide health contributors, and a binding may expose provider-specific contributors. Module health is registered only when a route references a provider type exported by that plugin; binding health is registered only for route-referenced provider IDs. Contributor IDs must be unique across the active set. A `DOWN` result makes readiness return `503`; `DEGRADED` remains ready. Exceptions become a stable failed check and are not returned to clients.
+A plugin may expose module-wide health contributors, and a binding may expose provider-specific contributors. Module health is registered when any exported provider type is active. Binding health is registered for route-referenced auth providers and explicitly configured rate-limit, key-management, or data-management providers. Contributor IDs must be unique across the active set. A `DOWN` result makes readiness return `503`; `DEGRADED` remains ready. Exceptions become a stable failed check and are not returned to clients.
 
 Health checks must be bounded and must not log secrets. Liveness never calls plugin dependencies.
 
@@ -130,6 +130,7 @@ plugins:
       file: external-auth-1.2.3.jar
       sha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
       sourceUrl: https://releases.example.test/external-auth-1.2.3.jar
+      allowedRedirectHosts: []
 
 auth:
   providers:
@@ -157,16 +158,21 @@ routes:
 `sourceUrl` is optional. If the target file exists, the gateway verifies and uses it without making a network request. A digest mismatch fails startup and is never repaired by overwriting the file. If the file is absent and `sourceUrl` is present, the stock loader:
 
 - accepts only an absolute HTTPS URL without URL credentials or a fragment;
-- does not follow redirects;
-- uses a 5-second connect timeout and 30-second request timeout;
+- optionally resolves HTTP Basic `passwordRef` through the gateway's secret
+  resolver and sends it only to the initial artifact URL;
+- rejects redirects unless each HTTPS destination hostname is listed in the
+  artifact's `allowedRedirectHosts`;
+- strips artifact authentication from every redirected request;
+- follows at most three allowed redirects, only to the default TLS port;
+- uses a 5-second connect timeout and one 30-second overall download deadline;
 - rejects declared or streamed content over 64 MiB;
 - downloads to a unique temporary file in the plugin directory;
-- verifies SHA-256 before an atomic, non-replacing move;
+- verifies SHA-256 before atomically hard-linking the artifact into place without replacement;
 - loads the JAR only after verifying the installed file again.
 
-Without `sourceUrl`, artifact acquisition is an operator/deployment responsibility. Mount a local plugin directory read-only after provisioning when runtime download is not required. A downloadable directory must be writable during acquisition; use filesystem ownership that permits only the gateway process and avoid a shared writable volume.
+Without `sourceUrl`, artifact acquisition is an operator/deployment responsibility. Mount a local plugin directory read-only after provisioning when runtime download is not required. A downloadable directory must be writable during acquisition; use filesystem ownership that permits only the gateway process and avoid a shared writable volume. When a verified artifact is already present, the loader does not resolve download authentication or make a network request.
 
-The loader does not resolve Maven coordinates, transitive dependencies, mutable version aliases, or registry metadata. Publish immutable, self-contained JARs and update the filename, URL, and digest together.
+The loader does not resolve Maven coordinates, Git repositories, transitive dependencies, mutable version aliases, or registry metadata. It can authenticate an exact binary URL with secret-backed HTTP Basic credentials, but it remains a binary downloader rather than a package manager. It never clones source or executes a plugin build. Publish immutable, self-contained JARs and update the filename, URL, authentication policy, redirect allowlist, and digest together.
 
 ## Minimal provider
 
@@ -179,11 +185,13 @@ class ExamplePlugin : GatewayPluginProvider {
         providerTypes = setOf("external-cookie"),
         rateLimitProviderTypes = setOf("external-rate-limit"),
         keyManagementProviderTypes = setOf("external-key-management"),
+        dataManagementProviderTypes = setOf("external-data"),
     )
 
     override val authenticationProviderFactories = listOf(ExampleFactory())
     override val rateLimitProviderFactories = listOf(ExampleRateLimitFactory())
     override val keyManagementProviderFactories = listOf(ExampleKeyManagementFactory())
+    override val dataManagementProviderFactories = listOf(ExampleDataManagementFactory())
 }
 
 class ExampleFactory : AuthenticationProviderFactory {
