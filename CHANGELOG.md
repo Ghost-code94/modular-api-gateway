@@ -26,6 +26,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Public architecture, security, configuration, plugin authoring, provenance, and external session-authority migration documentation.
 - Generated third-party license inventory and merged notices in the executable JAR and container.
 - Explicit GET-only WebSocket routes with pre-upgrade provider authentication, exact origin allowlists, sanitized two-hop handshakes, bounded connection leases/frame queues, and bidirectional relay/close behavior.
+- Generic data-management provider configuration, embedded operation access,
+  lifecycle coverage, and a separately installed Redis plugin development example.
+- Opt-in, host-allowlisted HTTPS redirects for immutable checksum-pinned plugin
+  release assets.
 
 ### Security
 
@@ -40,7 +44,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Configured graceful shutdown timings are applied to the Netty engine.
 - Request paths are canonicalized before policy selection; ambiguous paths and malformed queries fail with stable `400` responses.
 - Runtime configuration is defensively snapshotted, and secret-bearing SPI values have redacted string forms.
-- Existing mismatched plugin artifacts are never overwritten; downloads are size/time bounded, do not follow redirects, and load only after digest verification.
+- Existing mismatched plugin artifacts are never overwritten; downloads are size/time bounded, reject unapproved redirects, and load only after digest verification.
 - Route-injected request header names are always stripped from inbound traffic and their retained secret buffers are erased on shutdown.
 - Cookie-authenticated WebSocket routes reject missing, duplicate, malformed, and unlisted origins before upgrade or upstream connection, and never forward client handshake keys, extensions, or subprotocol offers.
 - Established WebSockets expire after a strict bounded lease and require an authenticated reconnect, limiting stale handshake authorization after logout, expiry, revocation, or role changes.

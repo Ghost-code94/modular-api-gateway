@@ -185,7 +185,7 @@ Choose the request limit with concurrent heap use in mind. Also configure connec
 
 ## Plugin artifacts
 
-Plugin code is fully trusted process code. The loader requires an explicit artifact ID, filename, and lowercase SHA-256. An optional HTTPS source is used only when the file is absent. Redirects are disabled, connection/request timeouts and a 64 MiB cap are enforced, and content is verified before an atomic non-replacing move. A cached mismatch fails closed.
+Plugin code is fully trusted process code. The loader requires an explicit artifact ID, filename, and lowercase SHA-256. An optional HTTPS source is used only when the file is absent. Redirects are disabled by default; an artifact can allow at most three HTTPS redirects to exact configured hostnames on the default TLS port. A 5-second connect timeout, one 30-second download deadline, and a 64 MiB cap are enforced, and content is verified before it is atomically hard-linked into place without replacement. A cached mismatch fails closed.
 
 These controls provide allowlisting and integrity, not sandboxing or code review. Pin immutable releases, scan artifacts and their bundled dependencies, protect writable plugin directories, and prefer a read-only pre-provisioned directory where runtime acquisition is unnecessary.
 

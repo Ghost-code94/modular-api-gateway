@@ -33,6 +33,9 @@
     "keyManagement": {
       "$ref": "#/$defs/providerSection"
     },
+    "dataManagement": {
+      "$ref": "#/$defs/providerSection"
+    },
     "routes": {
       "type": "array",
       "items": {
@@ -82,6 +85,14 @@
           "type": "string",
           "format": "uri",
           "pattern": "^https://"
+        },
+        "allowedRedirectHosts": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/host"
+          },
+          "description": "Exact HTTPS redirect hostnames trusted for this artifact. Redirects remain disabled when empty."
         }
       }
     },

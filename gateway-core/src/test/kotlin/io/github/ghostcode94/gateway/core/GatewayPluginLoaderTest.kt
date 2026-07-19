@@ -10,11 +10,13 @@ import io.github.ghostcode94.gateway.spi.PluginDescriptor
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.net.URI
 import java.security.MessageDigest
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
@@ -85,6 +87,107 @@ class GatewayPluginLoaderTest {
         assertEquals(0, fetches)
         assertTrue(error.message.orEmpty().contains("failed SHA-256 verification"))
         assertTrue(Files.isRegularFile(cachedJar))
+    }
+
+    @Test
+    fun `does not replace an artifact created while its download is in progress`() {
+        val sourceDirectory = createTempDirectory("gateway-plugin-race-source")
+        val pluginDirectory = createTempDirectory("gateway-plugin-race-cache")
+        val sourceJar = createPluginJar(sourceDirectory.resolve("source.jar"))
+        val target = pluginDirectory.resolve("test-plugin.jar")
+        val concurrentContent = "concurrently-created-artifact".toByteArray()
+        val config = PluginsConfig(
+            directory = pluginDirectory.toString(),
+            artifacts = listOf(
+                PluginArtifactConfig(
+                    id = "test-plugin",
+                    file = target.fileName.toString(),
+                    sha256 = sha256(sourceJar),
+                    sourceUrl = "https://plugins.example.test/test-plugin.jar",
+                ),
+            ),
+        )
+
+        val error = assertFailsWith<ConfigurationException> {
+            GatewayPluginLoader.load(config, pluginDirectory) { _, destination, _ ->
+                Files.copy(sourceJar, destination, StandardCopyOption.REPLACE_EXISTING)
+                Files.write(target, concurrentContent)
+            }
+        }
+
+        assertTrue(error.message.orEmpty().contains("failed SHA-256 verification"))
+        assertContentEquals(concurrentContent, Files.readAllBytes(target))
+    }
+
+    @Test
+    fun `passes an artifact redirect allowlist only to a redirect aware fetcher`() {
+        val sourceDirectory = createTempDirectory("gateway-plugin-redirect-source")
+        val pluginDirectory = createTempDirectory("gateway-plugin-redirect-cache")
+        val sourceJar = createPluginJar(sourceDirectory.resolve("source.jar"))
+        val expectedHosts = setOf("release-assets.githubusercontent.com")
+        var receivedHosts: Set<String>? = null
+        val fetcher = object : RedirectAwarePluginArtifactFetcher {
+            override fun fetch(sourceUrl: URI, destination: Path, maxBytes: Long) {
+                error("redirect-aware overload must be used")
+            }
+
+            override fun fetch(
+                sourceUrl: URI,
+                destination: Path,
+                maxBytes: Long,
+                allowedRedirectHosts: Set<String>,
+            ) {
+                receivedHosts = allowedRedirectHosts
+                Files.copy(sourceJar, destination, StandardCopyOption.REPLACE_EXISTING)
+            }
+        }
+        val config = PluginsConfig(
+            directory = pluginDirectory.toString(),
+            artifacts = listOf(
+                PluginArtifactConfig(
+                    id = "test-plugin",
+                    file = "test-plugin.jar",
+                    sha256 = sha256(sourceJar),
+                    sourceUrl = "https://github.com/example/plugin/releases/download/v1/plugin.jar",
+                    allowedRedirectHosts = expectedHosts,
+                ),
+            ),
+        )
+
+        val loaded = GatewayPluginLoader.load(
+            config = config,
+            configDirectory = pluginDirectory,
+            artifactFetcher = fetcher,
+        )
+        loaded.providers.forEach { it.close() }
+        loaded.close()
+
+        assertEquals(expectedHosts, receivedHosts)
+    }
+
+    @Test
+    fun `fails closed when a legacy fetcher cannot enforce configured redirect policy`() {
+        val pluginDirectory = createTempDirectory("gateway-plugin-legacy-fetcher")
+        var fetches = 0
+        val config = PluginsConfig(
+            directory = pluginDirectory.toString(),
+            artifacts = listOf(
+                PluginArtifactConfig(
+                    id = "test-plugin",
+                    file = "test-plugin.jar",
+                    sha256 = "0".repeat(64),
+                    sourceUrl = "https://github.com/example/plugin/releases/download/v1/plugin.jar",
+                    allowedRedirectHosts = setOf("release-assets.githubusercontent.com"),
+                ),
+            ),
+        )
+
+        val error = assertFailsWith<ConfigurationException> {
+            GatewayPluginLoader.load(config, pluginDirectory) { _, _, _ -> fetches++ }
+        }
+
+        assertEquals(0, fetches)
+        assertTrue(error.message.orEmpty().contains("requires a redirect-aware artifact fetcher"))
     }
 
     private fun createPluginJar(path: Path): Path {

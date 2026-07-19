@@ -1,56 +1,159 @@
 package io.github.ghostcode94.gateway.core
 
 import io.github.ghostcode94.gateway.config.ConfigurationException
+import io.github.ghostcode94.gateway.config.HostNormalizer
 import io.github.ghostcode94.gateway.config.PluginArtifactConfig
 import io.github.ghostcode94.gateway.config.PluginsConfig
 import io.github.ghostcode94.gateway.spi.GatewayPluginProvider
 import io.github.ghostcode94.gateway.spi.GatewaySpi
-import java.net.URLClassLoader
+import java.io.InputStream
 import java.net.URI
+import java.net.URLClassLoader
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.time.Duration
 import java.util.ServiceConfigurationError
 import java.util.ServiceLoader
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 fun interface PluginArtifactFetcher {
     fun fetch(sourceUrl: URI, destination: Path, maxBytes: Long)
 }
 
-object HttpsPluginArtifactFetcher : PluginArtifactFetcher {
+interface RedirectAwarePluginArtifactFetcher : PluginArtifactFetcher {
+    fun fetch(
+        sourceUrl: URI,
+        destination: Path,
+        maxBytes: Long,
+        allowedRedirectHosts: Set<String>,
+    )
+}
+
+internal data class PluginHttpResponse(
+    val statusCode: Int,
+    val headers: Map<String, List<String>>,
+    val body: InputStream,
+) {
+    fun headerValues(name: String): List<String> =
+        headers.entries.firstOrNull { (key, _) -> key.equals(name, ignoreCase = true) }?.value.orEmpty()
+}
+
+internal fun interface PluginHttpTransport {
+    fun send(sourceUrl: URI, timeout: Duration): PluginHttpResponse
+}
+
+private object JavaPluginHttpTransport : PluginHttpTransport {
     private val client = HttpClient.newBuilder()
         .connectTimeout(Duration.ofSeconds(5))
         .followRedirects(HttpClient.Redirect.NEVER)
         .build()
 
-    override fun fetch(sourceUrl: URI, destination: Path, maxBytes: Long) {
+    override fun send(sourceUrl: URI, timeout: Duration): PluginHttpResponse {
         val request = HttpRequest.newBuilder(sourceUrl)
-            .timeout(Duration.ofSeconds(30))
+            .timeout(timeout)
             .GET()
             .build()
         val response = client.send(request, HttpResponse.BodyHandlers.ofInputStream())
-        if (response.statusCode() != 200) {
-            response.body().close()
+        return PluginHttpResponse(response.statusCode(), response.headers().map(), response.body())
+    }
+}
+
+internal class BoundedHttpsPluginArtifactFetcher(
+    private val transport: PluginHttpTransport,
+    private val nanoTime: () -> Long = System::nanoTime,
+    private val totalTimeout: Duration = Duration.ofSeconds(30),
+) : RedirectAwarePluginArtifactFetcher {
+    override fun fetch(sourceUrl: URI, destination: Path, maxBytes: Long) =
+        fetch(sourceUrl, destination, maxBytes, emptySet())
+
+    override fun fetch(
+        sourceUrl: URI,
+        destination: Path,
+        maxBytes: Long,
+        allowedRedirectHosts: Set<String>,
+    ) {
+        require(maxBytes > 0) { "maxBytes must be positive" }
+        require(!totalTimeout.isNegative && !totalTimeout.isZero) { "totalTimeout must be positive" }
+        val normalizedAllowedHosts = allowedRedirectHosts.mapTo(mutableSetOf()) { host ->
+            normalizeConfiguredHost(host) ?: throw PluginDownloadException()
+        }
+        var current = validateHttpsUri(sourceUrl, redirect = false)
+        val visited = mutableSetOf(current)
+        var redirectCount = 0
+        val deadline = nanoTime() + totalTimeout.toNanos()
+
+        while (true) {
+            val remaining = deadline - nanoTime()
+            if (remaining <= 0) throw PluginDownloadException()
+            val response = transport.send(current, Duration.ofNanos(remaining))
+            response.body.use { body ->
+                when (response.statusCode) {
+                    200 -> {
+                        validateDeclaredLength(response, maxBytes)
+                        copyBounded(body, destination, maxBytes, deadline)
+                        return
+                    }
+
+                    in REDIRECT_STATUSES -> {
+                        if (redirectCount >= MAX_REDIRECTS) throw PluginDownloadException()
+                        val locations = response.headerValues("Location")
+                        if (locations.size != 1 || locations.single().containsUnsafeControl()) {
+                            throw PluginDownloadException()
+                        }
+                        val next = runCatching { current.resolve(locations.single()).normalize() }
+                            .getOrElse { throw PluginDownloadException() }
+                        val validated = validateHttpsUri(next, redirect = true)
+                        val redirectHost = HostNormalizer.normalize(validated.host)
+                            ?: throw PluginDownloadException()
+                        if (redirectHost !in normalizedAllowedHosts || !visited.add(validated)) {
+                            throw PluginDownloadException()
+                        }
+                        current = validated
+                        redirectCount++
+                    }
+
+                    else -> throw PluginDownloadException()
+                }
+            }
+        }
+    }
+
+    private fun validateDeclaredLength(response: PluginHttpResponse, maxBytes: Long) {
+        val values = response.headerValues("Content-Length")
+        if (values.size > 1) throw PluginDownloadException()
+        val declaredLength = values.singleOrNull()?.toLongOrNull() ?: if (values.isEmpty()) -1L else {
             throw PluginDownloadException()
         }
-        val declaredLength = response.headers().firstValueAsLong("Content-Length").orElse(-1)
-        if (declaredLength > maxBytes) {
-            response.body().close()
-            throw PluginDownloadException()
-        }
-        response.body().use { input ->
+        if (declaredLength < -1 || declaredLength > maxBytes) throw PluginDownloadException()
+    }
+
+    private fun copyBounded(input: InputStream, destination: Path, maxBytes: Long, deadline: Long) {
+        val remaining = deadline - nanoTime()
+        if (remaining <= 0) throw PluginDownloadException()
+        val timedOut = AtomicBoolean(false)
+        val timeoutTask = BODY_TIMEOUT_EXECUTOR.schedule(
+            {
+                timedOut.set(true)
+                runCatching { input.close() }
+            },
+            remaining,
+            TimeUnit.NANOSECONDS,
+        )
+        try {
             Files.newOutputStream(destination, StandardOpenOption.TRUNCATE_EXISTING).buffered().use { output ->
                 val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                 var total = 0L
                 while (true) {
+                    if (nanoTime() >= deadline) throw PluginDownloadException()
                     val read = input.read(buffer)
                     if (read < 0) break
                     total += read
@@ -58,9 +161,62 @@ object HttpsPluginArtifactFetcher : PluginArtifactFetcher {
                     output.write(buffer, 0, read)
                 }
             }
+            if (timedOut.get() || nanoTime() >= deadline) throw PluginDownloadException()
+        } catch (cause: Exception) {
+            if (timedOut.get()) throw PluginDownloadException()
+            throw cause
+        } finally {
+            timeoutTask.cancel(false)
+        }
+    }
+
+    private fun validateHttpsUri(uri: URI, redirect: Boolean): URI {
+        if (
+            uri.scheme?.lowercase() != "https" ||
+            uri.host.isNullOrBlank() ||
+            uri.userInfo != null ||
+            uri.fragment != null ||
+            uri.rawAuthority?.endsWith(':') == true ||
+            uri.port !in -1..65_535 ||
+            uri.port == 0 ||
+            (redirect && uri.port !in setOf(-1, 443)) ||
+            uri.toString().containsUnsafeControl()
+        ) {
+            throw PluginDownloadException()
+        }
+        return uri
+    }
+
+    private fun normalizeConfiguredHost(host: String): String? =
+        host.takeIf {
+            it.isNotBlank() &&
+                !it.contains("://") &&
+                !it.contains(':') &&
+                !it.contains('/') &&
+                !it.contains('@') &&
+                !it.containsUnsafeControl()
+        }?.let(HostNormalizer::normalize)
+
+    private fun String.containsUnsafeControl(): Boolean = codePoints().anyMatch { value ->
+        Character.isISOControl(value) ||
+            Character.getType(value) == Character.LINE_SEPARATOR.toInt() ||
+            Character.getType(value) == Character.PARAGRAPH_SEPARATOR.toInt()
+    }
+
+    companion object {
+        private val REDIRECT_STATUSES = setOf(301, 302, 303, 307, 308)
+        private const val MAX_REDIRECTS = 3
+        private val BODY_TIMEOUT_EXECUTOR = Executors.newSingleThreadScheduledExecutor { task ->
+            Thread.ofPlatform()
+                .daemon(true)
+                .name("gateway-plugin-download-timeout")
+                .unstarted(task)
         }
     }
 }
+
+object HttpsPluginArtifactFetcher : RedirectAwarePluginArtifactFetcher by
+    BoundedHttpsPluginArtifactFetcher(JavaPluginHttpTransport)
 
 private class PluginDownloadException : IllegalStateException()
 
@@ -228,7 +384,19 @@ object GatewayPluginLoader {
         }
         try {
             try {
-                artifactFetcher.fetch(uri, temporary, MAX_ARTIFACT_BYTES)
+                if (artifactFetcher is RedirectAwarePluginArtifactFetcher) {
+                    artifactFetcher.fetch(
+                        uri,
+                        temporary,
+                        MAX_ARTIFACT_BYTES,
+                        artifact.allowedRedirectHosts,
+                    )
+                } else if (artifact.allowedRedirectHosts.isEmpty()) {
+                    artifactFetcher.fetch(uri, temporary, MAX_ARTIFACT_BYTES)
+                } else {
+                    errors += "plugin artifact '${artifact.id}' redirect policy requires a redirect-aware artifact fetcher"
+                    return
+                }
             } catch (_: Exception) {
                 errors += "plugin artifact '${artifact.id}' could not be downloaded"
                 return
@@ -249,11 +417,11 @@ object GatewayPluginLoader {
                 return
             }
             try {
-                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE)
+                Files.createLink(target, temporary)
             } catch (_: java.nio.file.FileAlreadyExistsException) {
                 // Another process installed the same configured path; the normal verification path decides trust.
-            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-                errors += "plugin artifact '${artifact.id}' could not be installed atomically"
+            } catch (_: UnsupportedOperationException) {
+                errors += "plugin artifact '${artifact.id}' could not be installed with no-replace semantics"
             } catch (_: Exception) {
                 errors += "plugin artifact '${artifact.id}' could not be installed"
             }

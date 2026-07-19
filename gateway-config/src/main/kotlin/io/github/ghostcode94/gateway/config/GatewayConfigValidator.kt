@@ -199,6 +199,12 @@ class GatewayConfigValidator {
                     errors += "plugin artifact '${artifact.id}' sourceUrl must be an absolute HTTPS URL without credentials or fragment"
                 }
             }
+            if (artifact.sourceUrl == null && artifact.allowedRedirectHosts.isNotEmpty()) {
+                errors += "plugin artifact '${artifact.id}' allowedRedirectHosts requires sourceUrl"
+            }
+            artifact.allowedRedirectHosts.forEach { host ->
+                validateHost("plugin artifact '${artifact.id}' allowed redirect host", host, errors)
+            }
         }
 
         validatePath("management.livePath", config.management.livePath, errors)

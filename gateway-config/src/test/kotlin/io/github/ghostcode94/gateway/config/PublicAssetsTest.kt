@@ -21,6 +21,8 @@ class PublicAssetsTest {
 
         assertEquals("https://json-schema.org/draft/2020-12/schema", tree["${'$'}schema"].textValue())
         assertTrue(tree["${'$'}defs"].has("route"))
+        assertTrue(tree["properties"].has("dataManagement"))
+        assertTrue(tree["${'$'}defs"]["pluginArtifact"]["properties"].has("allowedRedirectHosts"))
     }
 
     @Test
@@ -74,6 +76,25 @@ class PublicAssetsTest {
                 .map { it.match.pathPrefix }
                 .toSet(),
         )
+    }
+
+    @Test
+    fun `redis data plugin development example passes strict base validation`() {
+        val example = repositoryRoot.resolve("examples/redis-data/gateway.yaml")
+
+        val config = GatewayConfigLoader(emptyMap()).load(example)
+
+        val artifact = config.plugins.artifacts.single()
+        assertEquals("modular-api-redis-plugin", artifact.id)
+        assertEquals(
+            "52c5a3dd79b52eff90ab5ca27f5be7650f21f388349bcd3e7b0193295a4d2c6e",
+            artifact.sha256,
+        )
+        val provider = config.dataManagement.providers.getValue("application-cache")
+        assertEquals("modular-api-redis-data", provider.type)
+        assertEquals("env://REDIS_URL", provider.options["redisUrlRef"])
+        assertEquals("application", provider.options["namespace"])
+        assertTrue(config.routes.isEmpty())
     }
 
     @Test

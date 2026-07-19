@@ -24,6 +24,7 @@ data class PluginArtifactConfig(
     val file: String,
     val sha256: String,
     val sourceUrl: String? = null,
+    val allowedRedirectHosts: Set<String> = emptySet(),
 )
 
 data class ServiceConfig(

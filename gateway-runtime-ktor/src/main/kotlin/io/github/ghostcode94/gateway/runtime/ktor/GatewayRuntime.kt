@@ -171,7 +171,9 @@ class GatewayRuntime private constructor(
 private fun GatewayConfig.snapshot(): GatewayConfig = copy(
     plugins = PluginsConfig(
         directory = plugins.directory,
-        artifacts = plugins.artifacts.map { it.copy() }.toList(),
+        artifacts = plugins.artifacts.map { artifact ->
+            artifact.copy(allowedRedirectHosts = artifact.allowedRedirectHosts.toSet())
+        }.toList(),
     ),
     management = ManagementConfig(
         livePath = management.livePath,

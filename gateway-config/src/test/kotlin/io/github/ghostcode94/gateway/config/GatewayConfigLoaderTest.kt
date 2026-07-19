@@ -113,6 +113,53 @@ class GatewayConfigLoaderTest {
     }
 
     @Test
+    fun `redirect hosts are explicit validated artifact policy`() {
+        val valid = GatewayConfig(
+            version = 1,
+            service = ServiceConfig("test"),
+            plugins = PluginsConfig(
+                artifacts = listOf(
+                    PluginArtifactConfig(
+                        id = "test-plugin",
+                        file = "test-plugin.jar",
+                        sha256 = "0".repeat(64),
+                        sourceUrl = "https://github.com/example/plugin/releases/download/v1/plugin.jar",
+                        allowedRedirectHosts = setOf("release-assets.githubusercontent.com"),
+                    ),
+                ),
+            ),
+        )
+
+        GatewayConfigValidator().validateBase(valid)
+
+        val withoutSource = valid.copy(
+            plugins = PluginsConfig(
+                artifacts = listOf(
+                    valid.plugins.artifacts.single().copy(sourceUrl = null),
+                ),
+            ),
+        )
+        val missingSourceError = assertFailsWith<ConfigurationException> {
+            GatewayConfigValidator().validateBase(withoutSource)
+        }
+        assertTrue(missingSourceError.message.orEmpty().contains("allowedRedirectHosts requires sourceUrl"))
+
+        val invalidHost = valid.copy(
+            plugins = PluginsConfig(
+                artifacts = listOf(
+                    valid.plugins.artifacts.single().copy(
+                        allowedRedirectHosts = setOf("https://release-assets.githubusercontent.com"),
+                    ),
+                ),
+            ),
+        )
+        val invalidHostError = assertFailsWith<ConfigurationException> {
+            GatewayConfigValidator().validateBase(invalidHost)
+        }
+        assertTrue(invalidHostError.message.orEmpty().contains("allowed redirect host"))
+    }
+
+    @Test
     fun `loads strict yaml and applies supported environment overrides`() {
         val path = createTempFile(suffix = ".yaml")
         path.writeText(validYaml)

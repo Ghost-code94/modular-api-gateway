@@ -9,3 +9,4 @@ target/
 .env.*
 gateway.local.yaml
 *.local.yaml
+examples/redis-data/plugins/
