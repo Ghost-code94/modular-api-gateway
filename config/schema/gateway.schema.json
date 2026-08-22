@@ -302,6 +302,12 @@
         "type": {
           "$ref": "#/$defs/id"
         },
+        "readinessImpact": {
+          "type": "string",
+          "enum": ["required", "degraded"],
+          "default": "required",
+          "description": "Whether a DOWN provider health check makes the gateway unready or is reported as degraded."
+        },
         "options": {
           "type": "object",
           "additionalProperties": {

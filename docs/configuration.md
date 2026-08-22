@@ -226,7 +226,7 @@ API-key options are strict. Plugin option names and required values are owned by
 | `subject` | No | Provider ID | Subject placed in the internal `Identity`. |
 | `scopes` | No | Empty | Comma-separated values placed in the internal `Identity`. |
 
-The executable resolver accepts only `env://NAME`, where `NAME` matches `^[A-Z_][A-Z0-9_]{0,127}$`. Empty and missing environment values fail startup without binding the server.
+The executable resolver accepts `env://NAME`, where `NAME` matches `^[A-Z_][A-Z0-9_]{0,127}$`. It also accepts `env-fallback://PRIMARY,FALLBACK` (up to four names) and returns the first populated value. Use fallback references only for staged endpoint migrations; keep the authoritative secret name last until every environment supplies the workload-specific name. Empty and missing values fail startup without binding the server.
 
 An API-key credential may not use a hop-by-hop header or any header managed for routing and correlation: `Host`, `Proxy`, `Forwarded`, any `X-Forwarded-*` field, `X-Request-ID`, method-override fields, or original/rewrite-URL fields.
 

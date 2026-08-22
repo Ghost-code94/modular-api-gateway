@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.10 - 2026-08-22
+
+- Added per-provider readiness impact so optional cache failures can degrade health without removing a healthy application instance from service.
+- Added bounded `env-fallback://PRIMARY,FALLBACK` secret references for staged workload endpoint separation.
+
 All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project intends to use [Semantic Versioning](https://semver.org/spec/v2.0.0.html) after its public API and release process stabilize.

@@ -21,7 +21,7 @@ Set `REDIS_PLUGIN_DIR` to use another checkout location. Set
 the script still requires the checked-in JAR checksum, so update the commit,
 checksum, configuration, and documentation together after review.
 
-The helper builds gateway `0.1.9` and its SPI, builds plugin version `0.1.0`
+The helper builds gateway `0.1.10` and its SPI, builds plugin version `0.1.0`
 against that explicit SPI JAR, verifies the resulting artifact, and atomically
 stages it under the gitignored `examples/redis-data/plugins` directory. It never
 publishes an artifact or uses package credentials. It refuses a dirty plugin
