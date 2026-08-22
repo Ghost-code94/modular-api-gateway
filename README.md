@@ -379,10 +379,28 @@ rateLimit:
   providers:
     browser-rate-limit:
       type: external-redis-rate-limit
+      readinessImpact: degraded
       options:
-        redisUrlRef: env://SESSION_REDIS_URL
+        redisUrlRef: env-fallback://RATE_LIMIT_REDIS_URL,SESSION_REDIS_URL
         redisCommandTimeoutMillis: "1500"
         redisKeyPrefix: "gateway:"
+
+keyManagement:
+  providers:
+    message-dek:
+      type: external-cloud-dek
+      readinessImpact: degraded
+      options:
+        redisUrlRef: env-fallback://DEK_CACHE_REDIS_URL,SESSION_REDIS_URL
+
+dataManagement:
+  providers:
+    application-cache:
+      type: external-redis-data
+      readinessImpact: degraded
+      options:
+        redisUrlRef: env-fallback://APPLICATION_CACHE_REDIS_URL,SESSION_REDIS_URL
+        redisKeyPrefix: "cache:"
 ```
 
 Protected routes reference the configured provider:
@@ -397,6 +415,21 @@ Embedded applications can call `runtime.rateLimiter("browser-rate-limit")` and
 make local rate-limit decisions through the generic SPI. Standalone mode starts
 configured providers and includes their health, but automatic route-level
 rate-limit enforcement is still a roadmap item.
+
+Each provider binding resolves its own endpoint and owns its own client. The
+gateway does not require session authority, rate-limit counters, wrapped-DEK
+cache entries, and application cache data to share Redis/Valkey. Keep
+`SESSION_REDIS_URL` authoritative and non-evicting; put the other workloads on
+independently scalable, eviction-appropriate endpoints. The ordered fallback
+references above preserve a single-cache staging deployment while dedicated
+variables are introduced. Remove the fallback after every environment supplies
+the workload-specific variable so an omission cannot silently place cache load
+back on the session authority.
+
+`readinessImpact: degraded` is appropriate only when the embedding application
+has tested behavior for that provider being unavailable. Session authentication
+normally stays `required`: a session-store outage must fail protected requests
+closed, not turn them anonymous.
 
 ## Choosing A Mode
 

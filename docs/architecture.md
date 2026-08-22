@@ -128,6 +128,13 @@ The stock listener is plaintext HTTP/1. It accepts one raw `Host` field and neve
 
 Liveness reports process availability and does not call dependencies. Readiness aggregates module-wide and provider-specific `HealthContributor` results. Required provider failures return `503`; a provider configured with `readinessImpact: degraded` reports its failure as `DEGRADED` and remains ready. Use degraded impact only for dependencies with tested application fallbacks. With no plugin contributors, readiness does not probe upstreams.
 
+Provider bindings are also the resource-isolation boundary. Each configured
+auth, rate-limit, key-management, or data-management binding may resolve a
+different endpoint and owns its client, health contributors, and shutdown. The
+gateway does not assume that provider-specific Redis/Valkey workloads share a
+cluster, and it does not provide replication, cache coherence, or cross-region
+failover. Those remain plugin and deployment responsibilities.
+
 ## Failure contract
 
 Gateway errors are stable JSON codes without exception details:
