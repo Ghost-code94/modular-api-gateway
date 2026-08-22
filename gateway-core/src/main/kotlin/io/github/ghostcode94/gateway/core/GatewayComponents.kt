@@ -162,6 +162,20 @@ class GatewayComponents private constructor(
                 rateLimiters.values.flatMap { it.healthContributors } +
                 keyManagement.values.flatMap { it.healthContributors } +
                 dataManagement.values.flatMap { it.healthContributors }
+            val healthReadinessImpacts = buildMap {
+                config.auth.providers.forEach { (id, provider) ->
+                    providers[id]?.healthContributors?.forEach { put(it.id, provider.readinessImpact) }
+                }
+                config.rateLimit.providers.forEach { (id, provider) ->
+                    rateLimiters[id]?.healthContributors?.forEach { put(it.id, provider.readinessImpact) }
+                }
+                config.keyManagement.providers.forEach { (id, provider) ->
+                    keyManagement[id]?.healthContributors?.forEach { put(it.id, provider.readinessImpact) }
+                }
+                config.dataManagement.providers.forEach { (id, provider) ->
+                    dataManagement[id]?.healthContributors?.forEach { put(it.id, provider.readinessImpact) }
+                }
+            }
             val sessionOperations = providers
                 .mapNotNull { (id, binding) -> binding.sessionOperations?.let { id to it } }
                 .toMap()
@@ -206,7 +220,10 @@ class GatewayComponents private constructor(
                 keyManagementOperations = keyManagement.mapValues { (_, binding) -> binding.operations }.toMap(),
                 dataManagementOperations = dataManagement.mapValues { (_, binding) -> binding.operations }.toMap(),
                 upstreamRequestHeaders = upstreamRequestHeaders,
-                healthRegistry = HealthRegistry(healthContributors.toList()),
+                healthRegistry = HealthRegistry(
+                    contributors = healthContributors.toList(),
+                    readinessImpacts = healthReadinessImpacts,
+                ),
                 closeables = closeables.toList(),
                 secretValues = secretValues.toList(),
             )
