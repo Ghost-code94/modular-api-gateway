@@ -80,7 +80,7 @@ the same JVM process.
 <dependency>
   <groupId>io.github.ghostcode94.gateway</groupId>
   <artifactId>gateway-embedded-ktor16</artifactId>
-  <version>0.1.10</version>
+  <version>0.1.11</version>
 </dependency>
 ```
 
@@ -409,12 +409,19 @@ Protected routes reference the configured provider:
 policies:
   auth: browser-session
   forwardCredential: true
+  rateLimits:
+    - provider: browser-rate-limit
+      policyId: account-write
+      subject: identity-subject
+      limit: 30
+      windowSeconds: 60
+      onUnavailable: deny
 ```
 
-Embedded applications can call `runtime.rateLimiter("browser-rate-limit")` and
-make local rate-limit decisions through the generic SPI. Standalone mode starts
-configured providers and includes their health, but automatic route-level
-rate-limit enforcement is still a roadmap item.
+Both standalone and embedded admission enforce `routes[].policies.rateLimits`
+before the request reaches an upstream or application handler. Embedded
+applications can still call `runtime.rateLimiter("browser-rate-limit")` for
+domain-aware policies that require parsed application data.
 
 Each provider binding resolves its own endpoint and owns its own client. The
 gateway does not require session authority, rate-limit counters, wrapped-DEK

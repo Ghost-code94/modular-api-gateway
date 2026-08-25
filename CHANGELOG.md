@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.11 - 2026-08-25
+
+- Added typed route-level rate-limit policies with trusted client-address and authenticated-identity subjects.
+- Enforced the same policies in standalone and embedded Ktor admission, including explicit fail-open/fail-closed behavior and `Retry-After` responses.
+
 ## 0.1.10 - 2026-08-22
 
 - Added per-provider readiness impact so optional cache failures can degrade health without removing a healthy application instance from service.

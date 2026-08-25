@@ -275,6 +275,7 @@ private fun GatewayConfig.snapshot(): GatewayConfig = copy(
                 websocketOrigins = route.upstream.websocketOrigins.toSet(),
                 requestHeaders = route.upstream.requestHeaders.toMap(),
             ),
+            policies = route.policies.copy(rateLimits = route.policies.rateLimits.toList()),
         )
     }.toList(),
 )

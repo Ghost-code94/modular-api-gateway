@@ -38,7 +38,7 @@ Provider-specific stateful authentication, issuance, revocation, expiry, cookie 
 
 ## Traffic and operations
 
-- Integrate typed rate limiting with explicit unavailable behavior.
+- Add richer domain-aware abuse signals while retaining typed route rate limits and explicit unavailable behavior.
 - Add metrics with bounded route/provider labels and trace propagation with a trust policy.
 - Add upstream concurrency limits and circuit breaking.
 - Add retries only for explicitly safe, replayable requests.

@@ -6,6 +6,8 @@ import io.github.ghostcode94.gateway.config.RawQueryValidator
 import io.github.ghostcode94.gateway.config.WebSocketOriginNormalizer
 import io.github.ghostcode94.gateway.core.IncomingRouteRequest
 import io.github.ghostcode94.gateway.core.ResolvedRoute
+import io.github.ghostcode94.gateway.core.RouteRateLimitOutcome
+import io.github.ghostcode94.gateway.core.enforceRouteRateLimits
 import io.github.ghostcode94.gateway.spi.AuthenticationResult
 import io.github.ghostcode94.gateway.spi.Identity
 import io.github.ghostcode94.gateway.spi.RequestMetadata
@@ -228,6 +230,26 @@ internal suspend fun admitEmbeddedGatewayRequest(
                 call.respondGatewayError(HttpStatusCode.ServiceUnavailable, "authentication_unavailable")
                 return EmbeddedGatewayDecision.Stop
             }
+        }
+    }
+
+    when (val outcome = enforceRouteRateLimits(
+        policies = resolved.route.policies.rateLimits,
+        clientAddress = clientAddress,
+        identity = call.embeddedGatewayIdentity(),
+        rateLimiters = runtime.components.rateLimiters,
+    )) {
+        RouteRateLimitOutcome.Allowed -> Unit
+        is RouteRateLimitOutcome.Rejected -> {
+            call.appendResponseHeaderIfMutable(HttpHeaders.CacheControl, "no-store")
+            call.appendResponseHeaderIfMutable(HttpHeaders.RetryAfter, outcome.retryAfterSeconds.toString())
+            call.respondGatewayError(HttpStatusCode.TooManyRequests, "rate_limit_exceeded")
+            return EmbeddedGatewayDecision.Stop
+        }
+        RouteRateLimitOutcome.Unavailable -> {
+            call.appendResponseHeaderIfMutable(HttpHeaders.CacheControl, "no-store")
+            call.respondGatewayError(HttpStatusCode.ServiceUnavailable, "rate_limit_unavailable")
+            return EmbeddedGatewayDecision.Stop
         }
     }
 

@@ -19,7 +19,7 @@ application, then depend on the embedded runtime:
 <dependency>
   <groupId>io.github.ghostcode94.gateway</groupId>
   <artifactId>gateway-embedded-ktor16</artifactId>
-  <version>0.1.10</version>
+  <version>0.1.11</version>
 </dependency>
 ```
 
@@ -108,13 +108,15 @@ For each request it:
 - enforces exact WebSocket `Origin` allowlists before upgrade;
 - enforces declared `Content-Length` against `security.maxRequestBodyBytes`;
 - invokes the route's configured authentication provider;
+- enforces configured route rate limits using the trusted client address or authenticated identity;
 - attaches admission, route ID, and generic identity attributes before the
   application's normal route handlers continue.
 
 Configured rate-limit providers are available to host code through
 `runtime.rateLimiter(providerId)` or `runtime.rateLimiterOrNull(providerId)`.
-The embedded middleware does not enforce rate limits automatically; the host API
-chooses the policy id, key, limit, and window for the operation being protected.
+The middleware enforces `routes[].policies.rateLimits` automatically. The host
+API can still choose a policy id, key, limit, and window directly when a policy
+depends on parsed application data rather than gateway request metadata.
 
 Configured key-management providers are available through
 `runtime.keyManagementOperations(providerId)`. Configured data-management

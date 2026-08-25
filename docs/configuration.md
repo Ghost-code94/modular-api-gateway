@@ -261,9 +261,35 @@ keyManagement:
 
 Provider ids and types use the normal gateway id syntax. The gateway validates
 the selected plugin factory at startup and exposes configured bindings to
-embedded hosts through runtime accessors. Standalone proxy routing does not
-invoke key-management providers directly; an embedding API decides when to call
-the provider and how to handle unavailable key material.
+embedded hosts through runtime accessors. Route rate-limit policies invoke rate
+limit providers during both standalone and embedded admission. Standalone proxy
+routing does not invoke key-management providers directly; an embedding API
+decides when to call the provider and how to handle unavailable key material.
+
+### `policies.rateLimits`
+
+Each route can declare zero or more rate-limit policies:
+
+```yaml
+policies:
+  auth: anonymous
+  rateLimits:
+    - provider: browser-rate-limit
+      policyId: account-create-ip
+      subject: client-address
+      limit: 5
+      windowSeconds: 600
+      onUnavailable: allow
+```
+
+`provider` must name a configured `rateLimit.providers` binding. `policyId` is
+the stable counter namespace. `subject` is either `client-address`, derived only
+from the gateway's trusted client-address path, or `identity-subject`, which is
+valid only on authenticated routes and namespaces the subject with tenant and
+issuer. Limits are evaluated in declaration order. A rejection returns `429`
+with `Retry-After`; `onUnavailable: deny` returns `503`, while `allow` continues
+to the next policy. The default is fail-closed (`deny`), so degraded fail-open
+behavior must be chosen explicitly.
 
 ## `routes`
 
