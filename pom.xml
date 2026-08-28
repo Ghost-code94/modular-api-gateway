@@ -6,7 +6,7 @@
 
     <groupId>io.github.ghostcode94.gateway</groupId>
     <artifactId>modular-api-gateway-parent</artifactId>
-    <version>0.1.11</version>
+    <version>0.1.12</version>
     <packaging>pom</packaging>
 
     <name>Modular API Gateway</name>

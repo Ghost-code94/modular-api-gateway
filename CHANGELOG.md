@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.12 - 2026-08-28
+
+- Added granular startup timings for configuration loading and validation, plugin integrity/discovery, plugin activation, and every provider binding.
+
 ## 0.1.11 - 2026-08-25
 
 - Added typed route-level rate-limit policies with trusted client-address and authenticated-identity subjects.

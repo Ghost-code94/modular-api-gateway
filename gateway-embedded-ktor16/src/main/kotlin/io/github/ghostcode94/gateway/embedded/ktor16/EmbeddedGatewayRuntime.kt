@@ -29,6 +29,20 @@ import io.github.ghostcode94.gateway.spi.SecretResolver
 import io.github.ghostcode94.gateway.spi.SessionOperations
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.logging.Logger
+
+private val embeddedGatewayStartupLogger = Logger.getLogger("modular.gateway.startup")
+
+private inline fun <T> timedGatewayStartupStep(name: String, operation: () -> T): T {
+    val startedAt = System.nanoTime()
+    return try {
+        operation()
+    } finally {
+        embeddedGatewayStartupLogger.info(
+            "gateway.startup.step name=$name durationMs=${(System.nanoTime() - startedAt) / 1_000_000}"
+        )
+    }
+}
 
 class EmbeddedGatewayRuntime private constructor(
     internal val config: GatewayConfig,
@@ -98,17 +112,23 @@ class EmbeddedGatewayRuntime private constructor(
             childOnlyPackagePrefixes: Collection<String>,
             artifactFetcher: PluginArtifactFetcher,
         ): EmbeddedGatewayRuntime {
-            val config = GatewayConfigLoader().load(path)
-            val loaded = GatewayPluginLoader.load(
-                config = config.plugins,
-                configDirectory = path.toAbsolutePath().parent,
-                secretResolver = secretResolver,
-                parentFirstPackagePrefixes = parentFirstPackagePrefixes,
-                childOnlyPackagePrefixes = childOnlyPackagePrefixes,
-                artifactFetcher = artifactFetcher,
-            )
+            val config = timedGatewayStartupStep("config-load") {
+                GatewayConfigLoader().load(path)
+            }
+            val loaded = timedGatewayStartupStep("plugin-load") {
+                GatewayPluginLoader.load(
+                    config = config.plugins,
+                    configDirectory = path.toAbsolutePath().parent,
+                    secretResolver = secretResolver,
+                    parentFirstPackagePrefixes = parentFirstPackagePrefixes,
+                    childOnlyPackagePrefixes = childOnlyPackagePrefixes,
+                    artifactFetcher = artifactFetcher,
+                )
+            }
             return try {
-                create(config, secretResolver, loaded.providers, loaded)
+                timedGatewayStartupStep("runtime-create") {
+                    create(config, secretResolver, loaded.providers, loaded)
+                }
             } catch (cause: Throwable) {
                 loaded.close()
                 throw cause
@@ -137,13 +157,15 @@ class EmbeddedGatewayRuntime private constructor(
                 val rateLimitFactories = plugins.flatMap { it.rateLimitProviderFactories }
                 val keyManagementFactories = plugins.flatMap { it.keyManagementProviderFactories }
                 val dataManagementFactories = plugins.flatMap { it.dataManagementProviderFactories }
-                GatewayConfigValidator().validate(
-                    snapshot,
-                    factories,
-                    rateLimitFactories,
-                    keyManagementFactories,
-                    dataManagementFactories,
-                )
+                timedGatewayStartupStep("config-validate") {
+                    GatewayConfigValidator().validate(
+                        snapshot,
+                        factories,
+                        rateLimitFactories,
+                        keyManagementFactories,
+                        dataManagementFactories,
+                    )
+                }
                 val referencedProviderTypes = snapshot.routes
                     .map { it.policies.auth }
                     .filterNot { it == "anonymous" }
@@ -164,17 +186,21 @@ class EmbeddedGatewayRuntime private constructor(
                         plugin.keyManagementProviderFactories.any { it.type in referencedKeyManagementTypes } ||
                         plugin.dataManagementProviderFactories.any { it.type in referencedDataManagementTypes }
                 }
-                activePlugins.forEach(GatewayPluginProvider::start)
-                val createdComponents = GatewayComponents.fromConfig(
-                    config = snapshot,
-                    secretResolver = secretResolver,
-                    providerFactories = factories,
-                    rateLimitProviderFactories = rateLimitFactories,
-                    keyManagementProviderFactories = keyManagementFactories,
-                    dataManagementProviderFactories = dataManagementFactories,
-                    moduleHealthContributors = activePlugins.flatMap { it.healthContributors },
-                    resolveUpstreamRequestHeaders = false,
-                )
+                timedGatewayStartupStep("plugin-start") {
+                    activePlugins.forEach(GatewayPluginProvider::start)
+                }
+                val createdComponents = timedGatewayStartupStep("provider-bindings") {
+                    GatewayComponents.fromConfig(
+                        config = snapshot,
+                        secretResolver = secretResolver,
+                        providerFactories = factories,
+                        rateLimitProviderFactories = rateLimitFactories,
+                        keyManagementProviderFactories = keyManagementFactories,
+                        dataManagementProviderFactories = dataManagementFactories,
+                        moduleHealthContributors = activePlugins.flatMap { it.healthContributors },
+                        resolveUpstreamRequestHeaders = false,
+                    )
+                }
                 components = createdComponents
                 return EmbeddedGatewayRuntime(
                     config = snapshot,

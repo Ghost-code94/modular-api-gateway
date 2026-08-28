@@ -29,6 +29,9 @@ import java.util.ServiceLoader
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.logging.Logger
+
+private val gatewayPluginStartupLogger = Logger.getLogger("modular.gateway.startup")
 
 fun interface PluginArtifactFetcher {
     fun fetch(sourceUrl: URI, destination: Path, maxBytes: Long)
@@ -368,6 +371,7 @@ object GatewayPluginLoader {
         val classLoaders = mutableListOf<URLClassLoader>()
         try {
             config.artifacts.forEach { artifact ->
+                val artifactStartedAt = System.nanoTime()
                 val jar = directory.resolve(artifact.file).normalize()
                 if (jar.parent != directory || Files.isSymbolicLink(jar)) {
                     errors += "plugin artifact '${artifact.id}' must be a regular non-symlink file in plugins.directory"
@@ -385,7 +389,12 @@ object GatewayPluginLoader {
                     errors += "plugin artifact '${artifact.id}' exceeds the maximum artifact size"
                     return@forEach
                 }
+                val digestStartedAt = System.nanoTime()
                 val actualDigest = sha256(jar)
+                gatewayPluginStartupLogger.info(
+                    "gateway.startup.plugin step=integrity artifactId=${artifact.id} " +
+                        "durationMs=${(System.nanoTime() - digestStartedAt) / 1_000_000}"
+                )
                 val after = readAttributes(jar)
                 if (after == null || fileChanged(before, after)) {
                     errors += "plugin artifact '${artifact.id}' changed while its integrity was being verified"
@@ -403,7 +412,12 @@ object GatewayPluginLoader {
                     childOnlyPackagePrefixes.toList(),
                 )
                 classLoaders += classLoader
+                val discoveryStartedAt = System.nanoTime()
                 val discovered = discoverFromJar(jar, classLoader, artifact.id, errors)
+                gatewayPluginStartupLogger.info(
+                    "gateway.startup.plugin step=discovery artifactId=${artifact.id} " +
+                        "durationMs=${(System.nanoTime() - discoveryStartedAt) / 1_000_000}"
+                )
                 if (discovered.size != 1) {
                     errors += "plugin artifact '${artifact.id}' must provide exactly one GatewayPluginProvider"
                     discovered.forEach { provider -> runCatching { provider.close() } }
@@ -412,6 +426,10 @@ object GatewayPluginLoader {
                 val provider = discovered.single()
                 providers += provider
                 validateProvider(artifact.id, provider, errors)
+                gatewayPluginStartupLogger.info(
+                    "gateway.startup.plugin step=total artifactId=${artifact.id} " +
+                        "durationMs=${(System.nanoTime() - artifactStartedAt) / 1_000_000}"
+                )
             }
 
             providers

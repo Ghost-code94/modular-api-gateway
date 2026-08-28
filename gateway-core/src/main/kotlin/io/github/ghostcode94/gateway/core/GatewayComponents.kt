@@ -21,6 +21,26 @@ import io.github.ghostcode94.gateway.spi.RateLimiter
 import io.github.ghostcode94.gateway.spi.SecretReference
 import io.github.ghostcode94.gateway.spi.SecretResolver
 import io.github.ghostcode94.gateway.spi.SessionOperations
+import java.util.logging.Logger
+
+private val gatewayComponentStartupLogger = Logger.getLogger("modular.gateway.startup")
+
+private inline fun <T> timedProviderBinding(
+    category: String,
+    providerId: String,
+    providerType: String,
+    operation: () -> T,
+): T {
+    val startedAt = System.nanoTime()
+    return try {
+        operation()
+    } finally {
+        gatewayComponentStartupLogger.info(
+            "gateway.startup.provider category=$category providerId=$providerId providerType=$providerType " +
+                "durationMs=${(System.nanoTime() - startedAt) / 1_000_000}"
+        )
+    }
+}
 
 class GatewayComponents private constructor(
     val authenticationProviders: Map<String, AuthenticationProviderBinding>,
@@ -68,13 +88,15 @@ class GatewayComponents private constructor(
             config.auth.providers.filterKeys { it in referencedProviderIds }.forEach { (id, provider) ->
                 val factory = factories[provider.type] ?: return@forEach
                 val binding = try {
-                    factory.create(
-                        AuthenticationProviderContext(
-                            providerId = id,
-                            options = provider.options.toMap(),
-                            secretResolver = secretResolver,
-                        ),
-                    )
+                    timedProviderBinding("auth", id, provider.type) {
+                        factory.create(
+                            AuthenticationProviderContext(
+                                providerId = id,
+                                options = provider.options.toMap(),
+                                secretResolver = secretResolver,
+                            ),
+                        )
+                    }
                 } catch (cause: ProviderStartupException) {
                     errors += "auth provider '$id' ${cause.message}"
                     return@forEach
@@ -91,13 +113,15 @@ class GatewayComponents private constructor(
             config.rateLimit.providers.forEach { (id, provider) ->
                 val factory = rateLimitFactories[provider.type] ?: return@forEach
                 val binding = try {
-                    factory.create(
-                        RateLimitProviderContext(
-                            providerId = id,
-                            options = provider.options.toMap(),
-                            secretResolver = secretResolver,
-                        ),
-                    )
+                    timedProviderBinding("rate-limit", id, provider.type) {
+                        factory.create(
+                            RateLimitProviderContext(
+                                providerId = id,
+                                options = provider.options.toMap(),
+                                secretResolver = secretResolver,
+                            ),
+                        )
+                    }
                 } catch (cause: ProviderStartupException) {
                     errors += "rate limit provider '$id' ${cause.message}"
                     return@forEach
@@ -114,13 +138,15 @@ class GatewayComponents private constructor(
             config.keyManagement.providers.forEach { (id, provider) ->
                 val factory = keyManagementFactories[provider.type] ?: return@forEach
                 val binding = try {
-                    factory.create(
-                        KeyManagementProviderContext(
-                            providerId = id,
-                            options = provider.options.toMap(),
-                            secretResolver = secretResolver,
-                        ),
-                    )
+                    timedProviderBinding("key-management", id, provider.type) {
+                        factory.create(
+                            KeyManagementProviderContext(
+                                providerId = id,
+                                options = provider.options.toMap(),
+                                secretResolver = secretResolver,
+                            ),
+                        )
+                    }
                 } catch (cause: ProviderStartupException) {
                     errors += "key-management provider '$id' ${cause.message}"
                     return@forEach
@@ -137,13 +163,15 @@ class GatewayComponents private constructor(
             config.dataManagement.providers.forEach { (id, provider) ->
                 val factory = dataManagementFactories[provider.type] ?: return@forEach
                 val binding = try {
-                    factory.create(
-                        DataManagementProviderContext(
-                            providerId = id,
-                            options = provider.options.toMap(),
-                            secretResolver = secretResolver,
-                        ),
-                    )
+                    timedProviderBinding("data-management", id, provider.type) {
+                        factory.create(
+                            DataManagementProviderContext(
+                                providerId = id,
+                                options = provider.options.toMap(),
+                                secretResolver = secretResolver,
+                            ),
+                        )
+                    }
                 } catch (cause: ProviderStartupException) {
                     errors += "data-management provider '$id' ${cause.message}"
                     return@forEach
