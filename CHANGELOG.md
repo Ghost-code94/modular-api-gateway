@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.13 - 2026-08-28
+
+- Verify independent pinned plugin artifacts concurrently with a bounded worker pool, while completing all integrity checks before any plugin classloading or discovery.
+
 ## 0.1.12 - 2026-08-28
 
 - Added granular startup timings for configuration loading and validation, plugin integrity/discovery, plugin activation, and every provider binding.
