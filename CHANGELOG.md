@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.14 - 2026-08-28
+
+- Keep the verify-before-classload boundary from 0.1.13 while restoring serial artifact hashing after production-like shared-CPU measurements showed parallel hashing increased cold-start time.
+
 ## 0.1.13 - 2026-08-28
 
 - Verify independent pinned plugin artifacts concurrently with a bounded worker pool, while completing all integrity checks before any plugin classloading or discovery.

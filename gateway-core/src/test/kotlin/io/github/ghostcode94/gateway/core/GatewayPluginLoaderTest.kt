@@ -14,9 +14,6 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.net.URI
 import java.security.MessageDigest
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 import kotlin.io.path.createTempDirectory
@@ -96,18 +93,16 @@ class GatewayPluginLoaderTest {
     }
 
     @Test
-    fun `verifies independent artifacts concurrently and loads none when one fails`() {
-        val pluginDirectory = createTempDirectory("gateway-plugin-parallel-integrity")
+    fun `verifies every artifact before loading any provider`() {
+        val pluginDirectory = createTempDirectory("gateway-plugin-integrity-boundary")
         val firstJar = createPluginJar(pluginDirectory.resolve("first.jar"))
         val secondJar = createPluginJar(pluginDirectory.resolve("second.jar"))
-        val bothVerifiersEntered = CountDownLatch(2)
-        val activeVerifiers = AtomicInteger()
-        val maximumActiveVerifiers = AtomicInteger()
+        val verifiedPaths = mutableListOf<Path>()
         val config = PluginsConfig(
             directory = pluginDirectory.toString(),
             artifacts = listOf(
                 PluginArtifactConfig(
-                    id = "test-plugin",
+                    id = "first-plugin",
                     file = firstJar.fileName.toString(),
                     sha256 = sha256(firstJar),
                 ),
@@ -121,19 +116,12 @@ class GatewayPluginLoaderTest {
 
         val error = assertFailsWith<ConfigurationException> {
             GatewayPluginLoader.loadWithIntegrityVerifier(config, pluginDirectory) { path ->
-                val active = activeVerifiers.incrementAndGet()
-                maximumActiveVerifiers.updateAndGet { previous -> maxOf(previous, active) }
-                bothVerifiersEntered.countDown()
-                try {
-                    assertTrue(bothVerifiersEntered.await(5, TimeUnit.SECONDS))
-                    sha256(path)
-                } finally {
-                    activeVerifiers.decrementAndGet()
-                }
+                verifiedPaths.add(path)
+                sha256(path)
             }
         }
 
-        assertEquals(2, maximumActiveVerifiers.get())
+        assertEquals(listOf(firstJar, secondJar), verifiedPaths)
         assertTrue(error.message.orEmpty().contains("failed SHA-256 verification"))
         assertTrue(!error.message.orEmpty().contains("descriptor id"))
     }

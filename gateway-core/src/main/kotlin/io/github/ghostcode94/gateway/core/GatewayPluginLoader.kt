@@ -26,7 +26,6 @@ import java.time.Duration
 import java.util.Base64
 import java.util.ServiceConfigurationError
 import java.util.ServiceLoader
-import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -496,45 +495,8 @@ object GatewayPluginLoader {
         artifacts: List<PreparedPluginArtifact>,
         integrityVerifier: PluginArtifactIntegrityVerifier,
         errors: MutableList<String>,
-    ): List<PreparedPluginArtifact> {
-        if (artifacts.isEmpty()) return emptyList()
-        if (artifacts.size == 1) {
-            return listOfNotNull(verifyArtifact(artifacts.single(), integrityVerifier, errors))
-        }
-
-        val workerCount = minOf(
-            artifacts.size,
-            MAX_PARALLEL_INTEGRITY_CHECKS,
-        )
-        val executor = Executors.newFixedThreadPool(workerCount) { task ->
-            Thread(task, "gateway-plugin-integrity").apply { isDaemon = true }
-        }
-        return try {
-            val futures = artifacts.map { prepared ->
-                executor.submit<PluginVerificationResult> {
-                    val taskErrors = mutableListOf<String>()
-                    val verified = verifyArtifact(prepared, integrityVerifier, taskErrors)
-                    PluginVerificationResult(verified, taskErrors)
-                }
-            }
-            futures.mapNotNull { future ->
-                val result = try {
-                    future.get()
-                } catch (cause: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    throw ConfigurationException(listOf("plugin integrity verification was interrupted"))
-                } catch (cause: ExecutionException) {
-                    val failure = cause.cause
-                    if (failure is VirtualMachineError) throw failure
-                    if (failure is ThreadDeath) throw failure
-                    throw ConfigurationException(listOf("plugin integrity verification failed"))
-                }
-                errors += result.errors
-                result.artifact
-            }
-        } finally {
-            executor.shutdownNow()
-        }
+    ): List<PreparedPluginArtifact> = artifacts.mapNotNull { prepared ->
+        verifyArtifact(prepared, integrityVerifier, errors)
     }
 
     private fun verifyArtifact(
@@ -809,7 +771,6 @@ object GatewayPluginLoader {
     private fun String.containsUnsafeControl(): Boolean = any { it == '\r' || it == '\n' || it.code < 0x20 }
 
     private val ID = Regex("^[a-z][a-z0-9._-]{1,63}$")
-    private const val MAX_PARALLEL_INTEGRITY_CHECKS = 2
     const val MAX_ARTIFACT_BYTES: Long = 64L * 1024L * 1024L
 
     private data class PreparedPluginArtifact(
@@ -817,11 +778,6 @@ object GatewayPluginLoader {
         val jar: Path,
         val attributes: BasicFileAttributes,
         val startedAt: Long,
-    )
-
-    private data class PluginVerificationResult(
-        val artifact: PreparedPluginArtifact?,
-        val errors: List<String>,
     )
 }
 

@@ -80,7 +80,7 @@ the same JVM process.
 <dependency>
   <groupId>io.github.ghostcode94.gateway</groupId>
   <artifactId>gateway-embedded-ktor16</artifactId>
-  <version>0.1.13</version>
+  <version>0.1.14</version>
 </dependency>
 ```
 
