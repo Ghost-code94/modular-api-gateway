@@ -4,7 +4,7 @@ Plugins add authentication, rate-limit, key-management, and data-management prov
 
 ## Compatibility contract
 
-Plugins compile against `io.github.ghostcode94.gateway:gateway-spi:0.1.9` and expose one `GatewayPluginProvider` through Java `ServiceLoader`. SPI contract version `5` remains compatible with reviewed plugins compiled against gateway SPI `0.1.7`:
+Plugins compile against `io.github.ghostcode94.gateway:gateway-spi:0.1.12` and expose one `GatewayPluginProvider` through Java `ServiceLoader`. SPI contract version `5` remains compatible with reviewed plugins compiled against gateway SPI `0.1.7`:
 
 ```text
 META-INF/services/io.github.ghostcode94.gateway.spi.GatewayPluginProvider
@@ -116,7 +116,7 @@ The disposition is metadata, not a credential parser. The authenticator must ind
 
 ## Health
 
-A plugin may expose module-wide health contributors, and a binding may expose provider-specific contributors. Module health is registered when any exported provider type is active. Binding health is registered for route-referenced auth providers and explicitly configured rate-limit, key-management, or data-management providers. Contributor IDs must be unique across the active set. A `DOWN` result makes readiness return `503`; `DEGRADED` remains ready. Exceptions become a stable failed check and are not returned to clients.
+A plugin may expose module-wide health contributors, and a binding may expose provider-specific contributors. Module health is registered when any exported provider type is active. Binding health is registered for route-referenced auth providers and explicitly configured rate-limit, key-management, or data-management providers. Contributor IDs must be unique across the active set. A provider's `readinessImpact` defaults to `required`; its `DOWN` result makes readiness return `503`. Set `readinessImpact: degraded` only when the application has a tested fallback and can safely serve traffic without that provider. Those failures are reported as `DEGRADED`, which remains ready. Exceptions become a stable failed check and are not returned to clients.
 
 Health checks must be bounded and must not log secrets. Liveness never calls plugin dependencies.
 

@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.1.14 - 2026-08-28
+
+- Keep the verify-before-classload boundary from 0.1.13 while restoring serial artifact hashing after production-like shared-CPU measurements showed parallel hashing increased cold-start time.
+
+## 0.1.13 - 2026-08-28
+
+- Verify independent pinned plugin artifacts concurrently with a bounded worker pool, while completing all integrity checks before any plugin classloading or discovery.
+
+## 0.1.12 - 2026-08-28
+
+- Added granular startup timings for configuration loading and validation, plugin integrity/discovery, plugin activation, and every provider binding.
+
+## 0.1.11 - 2026-08-25
+
+- Added typed route-level rate-limit policies with trusted client-address and authenticated-identity subjects.
+- Enforced the same policies in standalone and embedded Ktor admission, including explicit fail-open/fail-closed behavior and `Retry-After` responses.
+
+## 0.1.10 - 2026-08-22
+
+- Added per-provider readiness impact so optional cache failures can degrade health without removing a healthy application instance from service.
+- Added bounded `env-fallback://PRIMARY,FALLBACK` secret references for staged workload endpoint separation.
+
 All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project intends to use [Semantic Versioning](https://semver.org/spec/v2.0.0.html) after its public API and release process stabilize.

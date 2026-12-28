@@ -4,9 +4,12 @@ import io.github.ghostcode94.gateway.config.AuthConfig
 import io.github.ghostcode94.gateway.config.GatewayConfig
 import io.github.ghostcode94.gateway.config.ManagementConfig
 import io.github.ghostcode94.gateway.config.ProviderConfig
+import io.github.ghostcode94.gateway.config.RateLimitConfig
 import io.github.ghostcode94.gateway.config.RouteConfig
 import io.github.ghostcode94.gateway.config.RouteMatchConfig
 import io.github.ghostcode94.gateway.config.RoutePoliciesConfig
+import io.github.ghostcode94.gateway.config.RouteRateLimitPolicyConfig
+import io.github.ghostcode94.gateway.config.RouteRateLimitUnavailableAction
 import io.github.ghostcode94.gateway.config.ServiceConfig
 import io.github.ghostcode94.gateway.config.UpstreamConfig
 import io.github.ghostcode94.gateway.spi.AuthenticationProviderBinding
@@ -18,6 +21,11 @@ import io.github.ghostcode94.gateway.spi.GatewayPluginProvider
 import io.github.ghostcode94.gateway.spi.GatewaySpi
 import io.github.ghostcode94.gateway.spi.Identity
 import io.github.ghostcode94.gateway.spi.PluginDescriptor
+import io.github.ghostcode94.gateway.spi.RateLimitDecision
+import io.github.ghostcode94.gateway.spi.RateLimitProviderBinding
+import io.github.ghostcode94.gateway.spi.RateLimitProviderContext
+import io.github.ghostcode94.gateway.spi.RateLimitProviderFactory
+import io.github.ghostcode94.gateway.spi.RateLimiter
 import io.github.ghostcode94.gateway.spi.SecretReference
 import io.github.ghostcode94.gateway.spi.SecretResolver
 import io.github.ghostcode94.gateway.spi.SessionClearRequest
@@ -103,6 +111,49 @@ class EmbeddedGatewayKtorTest {
                 assertEquals(HttpStatusCode.Unauthorized, missing.status)
                 assertEquals(HttpStatusCode.OK, accepted.status)
                 assertEquals("profile", accepted.bodyAsText())
+            }
+        }
+    }
+
+    @Test
+    fun `route rate limit rejects before the application handler`() {
+        val rateLimited = config().copy(
+            rateLimit = RateLimitConfig(
+                providers = mapOf("test-limit" to ProviderConfig(type = "test-rate-limit")),
+            ),
+            routes = config().routes.map { route ->
+                if (route.id != "health") route else route.copy(
+                    policies = route.policies.copy(
+                        rateLimits = listOf(
+                            RouteRateLimitPolicyConfig(
+                                provider = "test-limit",
+                                policyId = "health-ip",
+                                limit = 1,
+                                windowSeconds = 60,
+                                onUnavailable = RouteRateLimitUnavailableAction.DENY,
+                            ),
+                        ),
+                    ),
+                )
+            },
+        )
+        withRuntime(rateLimited, listOf(TestRateLimitPlugin)) { runtime ->
+            testApplication {
+                application {
+                    installEmbeddedGateway(runtime)
+                    routing {
+                        get("/health") { error("rate-limited handler must not run") }
+                    }
+                }
+
+                val response = client.get("/health") {
+                    header(HttpHeaders.Host, "api.example.test")
+                }
+
+                assertEquals(HttpStatusCode.TooManyRequests, response.status)
+                assertEquals("no-store", response.headers[HttpHeaders.CacheControl])
+                assertEquals("7", response.headers[HttpHeaders.RetryAfter])
+                assertEquals("{\"error\":\"rate_limit_exceeded\"}", response.bodyAsText())
             }
         }
     }
@@ -327,6 +378,31 @@ class EmbeddedGatewayKtorTest {
                     }
                 },
             )
+    }
+
+    private object TestRateLimitPlugin : GatewayPluginProvider {
+        override val descriptor = PluginDescriptor(
+            id = "test-rate-limit-plugin",
+            version = "1.0.0",
+            spiVersion = GatewaySpi.VERSION,
+            providerTypes = emptySet(),
+            rateLimitProviderTypes = setOf("test-rate-limit"),
+        )
+
+        override val authenticationProviderFactories: Collection<AuthenticationProviderFactory> = emptyList()
+
+        override val rateLimitProviderFactories: Collection<RateLimitProviderFactory> = listOf(
+            object : RateLimitProviderFactory {
+                override val type = "test-rate-limit"
+
+                override fun validate(options: Map<String, String>): List<String> = emptyList()
+
+                override fun create(context: RateLimitProviderContext): RateLimitProviderBinding =
+                    RateLimitProviderBinding(
+                        limiter = RateLimiter { RateLimitDecision.Rejected(retryAfterSeconds = 7) },
+                    )
+            },
+        )
     }
 
     private class TestSessionOperations(private val cookieName: String) : SessionOperations {

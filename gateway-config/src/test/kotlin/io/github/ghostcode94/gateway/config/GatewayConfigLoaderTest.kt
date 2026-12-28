@@ -506,6 +506,81 @@ class GatewayConfigLoaderTest {
         assertTrue(error.message.orEmpty().contains("absolute http(s) URL"))
     }
 
+    @Test
+    fun `loads and validates route rate-limit policies`() {
+        val file = createTempFile(suffix = ".yaml")
+        file.writeText(
+            """
+            version: 1
+            service:
+              name: rate-limit-test
+            management:
+              hosts: [localhost]
+            rateLimit:
+              providers:
+                redis-limiter:
+                  type: redis-limit
+            routes:
+              - id: login-route
+                match:
+                  hosts: [api.local]
+                  pathPrefix: /login
+                  methods: [POST]
+                upstream:
+                  url: http://upstream.local
+                policies:
+                  auth: anonymous
+                  rateLimits:
+                    - provider: redis-limiter
+                      policyId: login-ip
+                      subject: client-address
+                      limit: 5
+                      windowSeconds: 10
+                      onUnavailable: allow
+            """.trimIndent(),
+        )
+
+        val loaded = GatewayConfigLoader(emptyMap()).load(file)
+        val policy = loaded.routes.single().policies.rateLimits.single()
+
+        assertEquals("redis-limiter", policy.provider)
+        assertEquals(RouteRateLimitSubject.CLIENT_ADDRESS, policy.subject)
+        assertEquals(RouteRateLimitUnavailableAction.ALLOW, policy.onUnavailable)
+    }
+
+    @Test
+    fun `rejects unsafe route rate-limit policy configuration`() {
+        val invalid = GatewayConfig(
+            version = 1,
+            service = ServiceConfig("test"),
+            routes = listOf(
+                route(id = "public-api", auth = "anonymous").copy(
+                    policies = RoutePoliciesConfig(
+                        auth = "anonymous",
+                        rateLimits = listOf(
+                            RouteRateLimitPolicyConfig(
+                                provider = "missing",
+                                policyId = "login-ip",
+                                subject = RouteRateLimitSubject.IDENTITY_SUBJECT,
+                                limit = 0,
+                                windowSeconds = 0,
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        val error = assertFailsWith<ConfigurationException> {
+            GatewayConfigValidator().validateBase(invalid)
+        }
+
+        assertTrue(error.message.orEmpty().contains("references unknown provider 'missing'"))
+        assertTrue(error.message.orEmpty().contains("limit must be between"))
+        assertTrue(error.message.orEmpty().contains("windowSeconds must be between"))
+        assertTrue(error.message.orEmpty().contains("requires authenticated identity"))
+    }
+
     private fun route(id: String, auth: String) = RouteConfig(
         id = id,
         match = RouteMatchConfig(setOf("api.local"), "/api", setOf("GET")),
