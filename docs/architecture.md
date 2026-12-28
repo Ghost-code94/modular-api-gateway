@@ -100,9 +100,15 @@ An `AuthenticationProviderBinding` contains only generic gateway behavior:
 - an optional `WWW-Authenticate` challenge;
 - exact credential header/cookie names to remove before forwarding;
 - optional health contributors;
+- optional `SessionOperations` for plugin-owned issue, clear, expiry, and
+  subject-revocation flows;
 - an optional closeable resource.
 
 The provider implements credential parsing, remote authority calls, request-proof checks, caching, and provider-specific failure mapping. `AuthenticationResult.Forbidden(reasonCode)` permits an authenticated credential to fail a provider-owned request policy without adding that policy's vocabulary to gateway SPI.
+
+`SessionOperations` is deliberately not a storage abstraction. It exposes
+provider-owned lifecycle commands as generic request/result types so an embedded
+host can avoid linking to a session project or Redis client directly.
 
 Cookie names in `CredentialDisposition` are compared exactly; header names are case-insensitive. `forwardCredential: true` bypasses only provider-declared credential stripping. Runtime-managed and route-injected header names remain protected.
 
@@ -120,7 +126,14 @@ The stock listener is plaintext HTTP/1. It accepts one raw `Host` field and neve
 
 ## Health semantics
 
-Liveness reports process availability and does not call dependencies. Readiness aggregates module-wide and provider-specific `HealthContributor` results. `DOWN` returns `503`; `UP` and `DEGRADED` return `200`. With no plugin contributors, readiness does not probe upstreams.
+Liveness reports process availability and does not call dependencies. Readiness aggregates module-wide and provider-specific `HealthContributor` results. Required provider failures return `503`; a provider configured with `readinessImpact: degraded` reports its failure as `DEGRADED` and remains ready. Use degraded impact only for dependencies with tested application fallbacks. With no plugin contributors, readiness does not probe upstreams.
+
+Provider bindings are also the resource-isolation boundary. Each configured
+auth, rate-limit, key-management, or data-management binding may resolve a
+different endpoint and owns its client, health contributors, and shutdown. The
+gateway does not assume that provider-specific Redis/Valkey workloads share a
+cluster, and it does not provide replication, cache coherence, or cross-region
+failover. Those remain plugin and deployment responsibilities.
 
 ## Failure contract
 

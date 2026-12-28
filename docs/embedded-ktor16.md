@@ -2,8 +2,8 @@
 
 `gateway-embedded-ktor16` lets a Ktor 3.5 application run the gateway policy
 engine inside its own process instead of starting the standalone reverse proxy.
-It is intended for applications such as `ghostcache-api` that already own the
-listener and routing but still want the same configurable host, route,
+It is intended for applications that already own the listener and routing but
+still want the same configurable host, route,
 authentication-plugin, WebSocket-origin, body-size, and readiness behavior.
 
 The artifact and package keep the historical `ktor16` suffix so existing host
@@ -19,7 +19,7 @@ application, then depend on the embedded runtime:
 <dependency>
   <groupId>io.github.ghostcode94.gateway</groupId>
   <artifactId>gateway-embedded-ktor16</artifactId>
-  <version>0.1.1</version>
+  <version>0.1.12</version>
 </dependency>
 ```
 
@@ -55,6 +55,21 @@ The default is empty and preserves plugin child-first isolation. Use this only
 for reviewed plugin APIs that must share the host application's client/runtime
 implementation.
 
+If a plugin bundles a dependency family that must never mix with the host's
+version, make that package child-only:
+
+```kotlin
+val runtime = EmbeddedGatewayRuntime.fromConfigFile(
+    Path.of("/etc/example/gateway.yaml"),
+    childOnlyPackagePrefixes = setOf("io.lettuce.", "io.netty."),
+)
+```
+
+Child-only loading tries only the plugin JAR. A missing class therefore fails
+closed instead of falling back to the host. The plugin must bundle the complete
+runtime closure for every child-only package. Built-in shared packages and
+explicit `parentFirstPackagePrefixes` take precedence if the lists overlap.
+
 The middleware stores admission metadata on the call:
 
 ```kotlin
@@ -71,9 +86,17 @@ needed, their own session validation.
 ## Behavior
 
 Embedded mode loads the same strict YAML model and plugin artifacts as the
-standalone gateway. It validates providers, starts only route-referenced plugin
-providers, aggregates plugin readiness, and closes provider resources when the
-Ktor application stops.
+standalone gateway. It validates providers, starts route-referenced auth
+providers plus explicitly configured rate-limit, key-management, and
+data-management providers, aggregates plugin readiness, and closes provider
+resources when the Ktor application stops.
+
+Artifact `basicAuth.passwordRef` values use the embedded runtime's configured
+`SecretResolver`; the default resolver reads `env://NAME` from the API process and supports ordered, migration-safe references such as `env-fallback://APPLICATION_CACHE_REDIS_URL,SESSION_REDIS_URL`.
+A repository Actions secret is not automatically available to that JVM. Inject
+the package token through the API deployment's secret environment when an
+artifact must be downloaded. No token is needed after the verified JAR has been
+staged in the plugin directory.
 
 For each request it:
 
@@ -85,8 +108,21 @@ For each request it:
 - enforces exact WebSocket `Origin` allowlists before upgrade;
 - enforces declared `Content-Length` against `security.maxRequestBodyBytes`;
 - invokes the route's configured authentication provider;
+- enforces configured route rate limits using the trusted client address or authenticated identity;
 - attaches admission, route ID, and generic identity attributes before the
   application's normal route handlers continue.
+
+Configured rate-limit providers are available to host code through
+`runtime.rateLimiter(providerId)` or `runtime.rateLimiterOrNull(providerId)`.
+The middleware enforces `routes[].policies.rateLimits` automatically. The host
+API can still choose a policy id, key, limit, and window directly when a policy
+depends on parsed application data rather than gateway request metadata.
+
+Configured key-management providers are available through
+`runtime.keyManagementOperations(providerId)`. Configured data-management
+providers are available through `runtime.dataManagementOperations(providerId)`.
+These calls use gateway SPI types only; the host does not need the provider's
+storage or cryptography implementation on its compile classpath.
 
 Embedded mode does not proxy. `routes[].upstream.url` remains required for
 configuration compatibility, but no upstream connection is opened. Route
@@ -95,23 +131,25 @@ there is no gateway-to-upstream HTTP hop.
 
 ## Session Plugins
 
-Session behavior remains an optional plugin concern. The gateway core and
-embedded runtime do not define session records, cookie policy, issuance,
-rotation, revocation, CSRF, or storage. A session plugin may run in the same JVM
-as the host application, but its authority service and datastore remain owned by
-the session-management system.
+Session behavior remains optional and plugin-owned. Gateway core does not define
+session records, Redis keys, cookie contents, CSRF algorithms, or persistence.
+The SPI does allow an authentication binding to expose optional
+`SessionOperations`. Embedded hosts can call those operations for login,
+logout, cookie expiry, and subject revocation while still depending only on the
+gateway SPI.
 
-This means an application can use the downloadable session plugin to reject
-bad browser sessions before route handling, while still validating the same
-credential through its own session-manager client for defense in depth.
+This means an application can use a downloadable session plugin to reject bad
+browser sessions before route handling and to issue or clear sessions after its
+own login/logout routes complete. The plugin owns the session-management
+library and storage adapter; the host API should not talk to that adapter
+directly for browser session flow.
 
 ## Session-Backed Example
 
 Use [examples/session-backed/embedded-gateway.yaml](../examples/session-backed/embedded-gateway.yaml)
 as the starting point for running gateway policy inside an upstream API process
-rather than as a separate container. The example keeps the session manager
-separate and loads a pinned session plugin JAR.
+rather than as a separate container.
 
-An API that already packages session client classes can pass a provider-specific
-`parentFirstPackagePrefixes` value so the embedded plugin reuses those classes
-while the session-manager process remains external.
+Use `parentFirstPackagePrefixes` only when the host deliberately owns the
+shared library version. Use `childOnlyPackagePrefixes` when the plugin owns its
+dependency family and mixing it with a host version would be unsafe.

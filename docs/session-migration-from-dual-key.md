@@ -1,12 +1,19 @@
 # Session Integration Migration
 
-This sequence moves edge authentication to an optional plugin while keeping one external session authority.
+This sequence moves edge authentication to an optional plugin while keeping one
+external session authority. Older deployments may express that authority as a
+session-manager service. Current Redis-backed plugin deployments can instead
+put the storage adapter inside the session-management plugin while keeping the
+gateway core out of the Redis/session schema.
 
 ## Phase 1: Establish the authority
 
-- Deploy the session-manager service and authoritative store independently.
+- Deploy the session authority and authoritative store independently. This can
+  be a service boundary or a plugin-owned Redis adapter from the
+  session-management project.
 - Move issuance, rotation, revocation, expiry, cookie policy, and request-proof rules into that system.
-- Give the upstream API a narrow client/adapter; do not give it direct store credentials.
+- Give the upstream API a narrow client/adapter or the embedded gateway
+  `SessionOperations`; do not make API routes implement store semantics.
 - Verify login, logout, expiry, revocation, unsafe-method proof, and authority-outage behavior before adding the gateway plugin.
 
 ## Phase 2: Install without selecting
@@ -26,7 +33,9 @@ Installing the artifact alone must not change a route.
 - Compare gateway and upstream authentication decisions without logging credential or subject values.
 - Exercise authority timeouts and outages; both layers must fail closed.
 
-This phase performs two reads in many deployments. It is temporary but gives a reversible cutover while the external session manager remains the single source of truth.
+This phase performs two reads in many deployments. It is temporary but gives a
+reversible cutover while the session authority remains the single source of
+truth.
 
 ## Phase 4: Decide identity propagation
 
@@ -36,8 +45,9 @@ Keep `forwardCredential: true` when the upstream needs caller identity. Change i
 
 ## Phase 5: Remove legacy ownership
 
-- Remove session storage and policy implementations from the upstream, retaining only its session-manager client where required.
-- Remove direct store credentials from the gateway and upstream.
+- Remove session storage and policy implementations from the upstream, retaining
+  only the gateway `SessionOperations` or session client where required.
+- Remove direct store credentials from gateway core and upstream route code.
 - Remove obsolete duplicate hydrators and local rotation/revocation logic.
 - Keep domain authorization in the upstream.
 - Keep rollback pins for both plugin and authority protocol versions.

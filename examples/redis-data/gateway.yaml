@@ -1,0 +1,37 @@
+version: 1
+
+service:
+  name: redis-data-plugin-development
+  environment: local
+
+plugins:
+  directory: ./plugins
+  artifacts:
+    - id: modular-api-redis-plugin
+      file: modular-api-redis-plugin-0.1.0-plugin.jar
+      sha256: 089135764f77eb307ff26637c7a8bc68d70ae2bf2e31ce3e091cb958d4665763
+      sourceUrl: https://maven.pkg.github.com/Ghost-code94/modular-api-redis-plugin/io/github/ghostcode94/gateway/plugins/modular-api-redis-plugin/0.1.0/modular-api-redis-plugin-0.1.0-plugin.jar
+      allowedRedirectHosts:
+        - github-registry-files.githubusercontent.com
+      basicAuth:
+        username: Ghost-code94
+        passwordRef: env://GH_TOKEN
+
+server:
+  host: 127.0.0.1
+  port: 18091
+
+management:
+  livePath: /live
+  readyPath: /ready
+  hosts: [localhost, 127.0.0.1]
+
+dataManagement:
+  providers:
+    application-cache:
+      type: modular-api-redis-data
+      options:
+        redisUrlRef: env://REDIS_URL
+        namespace: application
+
+routes: []

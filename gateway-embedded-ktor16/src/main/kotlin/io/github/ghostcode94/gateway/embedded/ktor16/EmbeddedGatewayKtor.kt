@@ -6,9 +6,16 @@ import io.github.ghostcode94.gateway.config.RawQueryValidator
 import io.github.ghostcode94.gateway.config.WebSocketOriginNormalizer
 import io.github.ghostcode94.gateway.core.IncomingRouteRequest
 import io.github.ghostcode94.gateway.core.ResolvedRoute
+import io.github.ghostcode94.gateway.core.RouteRateLimitOutcome
+import io.github.ghostcode94.gateway.core.enforceRouteRateLimits
 import io.github.ghostcode94.gateway.spi.AuthenticationResult
 import io.github.ghostcode94.gateway.spi.Identity
 import io.github.ghostcode94.gateway.spi.RequestMetadata
+import io.github.ghostcode94.gateway.spi.SessionClearRequest
+import io.github.ghostcode94.gateway.spi.SessionClearResult
+import io.github.ghostcode94.gateway.spi.SessionIssueRequest
+import io.github.ghostcode94.gateway.spi.SessionIssueResult
+import io.github.ghostcode94.gateway.spi.SessionOperations
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
@@ -39,6 +46,37 @@ fun ApplicationCall.embeddedGatewayAdmitted(): Boolean =
 fun ApplicationCall.embeddedGatewayIdentity(): Identity? =
     attributes.getOrNull(EmbeddedGatewayIdentityKey)
 
+suspend fun ApplicationCall.issueEmbeddedGatewaySession(
+    operations: SessionOperations,
+    identity: Identity,
+): SessionIssueResult {
+    val result = operations.issue(
+        SessionIssueRequest(
+            identity = identity,
+            cookieHeaders = sessionCookieHeaders(),
+        ),
+    )
+    if (result is SessionIssueResult.Issued) appendSetCookieHeaders(result.setCookieHeaders)
+    return result
+}
+
+suspend fun ApplicationCall.clearEmbeddedGatewaySession(
+    operations: SessionOperations,
+): SessionClearResult {
+    val result = operations.clear(SessionClearRequest(cookieHeaders = sessionCookieHeaders()))
+    when (result) {
+        is SessionClearResult.Cleared -> appendSetCookieHeaders(result.setCookieHeaders)
+        is SessionClearResult.InvalidCredential -> appendSetCookieHeaders(result.setCookieHeaders)
+        is SessionClearResult.Missing -> appendSetCookieHeaders(result.setCookieHeaders)
+        is SessionClearResult.Unavailable -> Unit
+    }
+    return result
+}
+
+fun ApplicationCall.expireEmbeddedGatewaySessionCookies(operations: SessionOperations) {
+    appendSetCookieHeaders(operations.expireCookies())
+}
+
 fun Application.installEmbeddedGateway(
     runtime: EmbeddedGatewayRuntime,
     originExtractor: EmbeddedRequestOriginExtractor = Http1EmbeddedRequestOriginExtractor,
@@ -57,7 +95,7 @@ fun Application.installEmbeddedGateway(
 
     intercept(ApplicationCallPipeline.Plugins) {
         runtime.config.security.responseHeaders.forEach { (name, value) ->
-            call.response.headers.append(name, value, safeOnly = false)
+            call.appendResponseHeaderIfMutable(name, value)
         }
 
         when (val decision = admitEmbeddedGatewayRequest(call, runtime, originExtractor)) {
@@ -67,6 +105,21 @@ fun Application.installEmbeddedGateway(
                 return@intercept
             }
         }
+    }
+}
+
+private fun ApplicationCall.sessionCookieHeaders(): List<String> =
+    request.headers.getAll(HttpHeaders.Cookie).orEmpty()
+
+private fun ApplicationCall.appendSetCookieHeaders(headers: List<String>) {
+    headers.forEach { header ->
+        appendResponseHeaderIfMutable(HttpHeaders.SetCookie, header)
+    }
+}
+
+private fun ApplicationCall.appendResponseHeaderIfMutable(name: String, value: String) {
+    if (!response.isCommitted && !response.isSent) {
+        response.headers.append(name, value, safeOnly = false)
     }
 }
 
@@ -154,11 +207,17 @@ internal suspend fun admitEmbeddedGatewayRequest(
             is AuthenticationResult.Authenticated -> {
                 call.attributes.put(EmbeddedGatewayIdentityKey, result.identity)
             }
-            AuthenticationResult.MissingCredentials,
-            AuthenticationResult.InvalidCredentials,
-            -> {
+            AuthenticationResult.MissingCredentials -> {
                 provider.challenge?.let { challenge ->
-                    call.response.headers.append(HttpHeaders.WWWAuthenticate, challenge)
+                    call.appendResponseHeaderIfMutable(HttpHeaders.WWWAuthenticate, challenge)
+                }
+                call.respondGatewayError(HttpStatusCode.Unauthorized, "authentication_required")
+                return EmbeddedGatewayDecision.Stop
+            }
+            AuthenticationResult.InvalidCredentials -> {
+                provider.sessionOperations?.let { call.expireEmbeddedGatewaySessionCookies(it) }
+                provider.challenge?.let { challenge ->
+                    call.appendResponseHeaderIfMutable(HttpHeaders.WWWAuthenticate, challenge)
                 }
                 call.respondGatewayError(HttpStatusCode.Unauthorized, "authentication_required")
                 return EmbeddedGatewayDecision.Stop
@@ -171,6 +230,26 @@ internal suspend fun admitEmbeddedGatewayRequest(
                 call.respondGatewayError(HttpStatusCode.ServiceUnavailable, "authentication_unavailable")
                 return EmbeddedGatewayDecision.Stop
             }
+        }
+    }
+
+    when (val outcome = enforceRouteRateLimits(
+        policies = resolved.route.policies.rateLimits,
+        clientAddress = clientAddress,
+        identity = call.embeddedGatewayIdentity(),
+        rateLimiters = runtime.components.rateLimiters,
+    )) {
+        RouteRateLimitOutcome.Allowed -> Unit
+        is RouteRateLimitOutcome.Rejected -> {
+            call.appendResponseHeaderIfMutable(HttpHeaders.CacheControl, "no-store")
+            call.appendResponseHeaderIfMutable(HttpHeaders.RetryAfter, outcome.retryAfterSeconds.toString())
+            call.respondGatewayError(HttpStatusCode.TooManyRequests, "rate_limit_exceeded")
+            return EmbeddedGatewayDecision.Stop
+        }
+        RouteRateLimitOutcome.Unavailable -> {
+            call.appendResponseHeaderIfMutable(HttpHeaders.CacheControl, "no-store")
+            call.respondGatewayError(HttpStatusCode.ServiceUnavailable, "rate_limit_unavailable")
+            return EmbeddedGatewayDecision.Stop
         }
     }
 
