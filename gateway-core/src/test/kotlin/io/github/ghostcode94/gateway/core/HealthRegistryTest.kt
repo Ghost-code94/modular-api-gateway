@@ -1,5 +1,6 @@
 package io.github.ghostcode94.gateway.core
 
+import io.github.ghostcode94.gateway.config.ProviderReadinessImpact
 import io.github.ghostcode94.gateway.spi.HealthContributor
 import io.github.ghostcode94.gateway.spi.HealthResult
 import io.github.ghostcode94.gateway.spi.HealthStatus
@@ -24,6 +25,39 @@ class HealthRegistryTest {
 
         assertEquals(HealthStatus.DOWN, snapshot.status)
         assertEquals(HealthResult(HealthStatus.DOWN, "check_failed"), snapshot.checks["store"])
+    }
+
+    @Test
+    fun `maps optional provider failures to degraded readiness`() = runBlocking {
+        val registry = HealthRegistry(
+            contributors = listOf(contributor("application-cache") { HealthResult(HealthStatus.DOWN, "unavailable") }),
+            readinessImpacts = mapOf("application-cache" to ProviderReadinessImpact.DEGRADED),
+        )
+
+        val snapshot = registry.readiness()
+
+        assertEquals(HealthStatus.DEGRADED, snapshot.status)
+        assertEquals(
+            HealthResult(HealthStatus.DEGRADED, "unavailable"),
+            snapshot.checks["application-cache"],
+        )
+        assertEquals(true, snapshot.ready)
+    }
+
+    @Test
+    fun `maps optional provider exceptions to degraded readiness`() = runBlocking {
+        val registry = HealthRegistry(
+            contributors = listOf(contributor("rate-limit") { error("private backend details") }),
+            readinessImpacts = mapOf("rate-limit" to ProviderReadinessImpact.DEGRADED),
+        )
+
+        val snapshot = registry.readiness()
+
+        assertEquals(HealthStatus.DEGRADED, snapshot.status)
+        assertEquals(
+            HealthResult(HealthStatus.DEGRADED, "check_failed"),
+            snapshot.checks["rate-limit"],
+        )
     }
 
     @Test

@@ -321,6 +321,29 @@ class GatewayConfigValidator {
             if (auth != "anonymous" && auth !in config.auth.providers) {
                 errors += "route '${route.id}' references unknown auth provider '$auth'"
             }
+            val duplicateRateLimitPolicyIds = route.policies.rateLimits
+                .groupingBy { it.policyId }
+                .eachCount()
+                .filterValues { it > 1 }
+                .keys
+            duplicateRateLimitPolicyIds.forEach {
+                errors += "route '${route.id}' rate-limit policy '$it' is configured more than once"
+            }
+            route.policies.rateLimits.forEach { policy ->
+                validateId("route '${route.id}' rate-limit policy", policy.policyId, errors)
+                if (policy.provider !in config.rateLimit.providers) {
+                    errors += "route '${route.id}' rate-limit policy '${policy.policyId}' references unknown provider '${policy.provider}'"
+                }
+                if (policy.limit !in 1..1_000_000) {
+                    errors += "route '${route.id}' rate-limit policy '${policy.policyId}' limit must be between 1 and 1000000"
+                }
+                if (policy.windowSeconds !in 1..2_592_000) {
+                    errors += "route '${route.id}' rate-limit policy '${policy.policyId}' windowSeconds must be between 1 and 2592000"
+                }
+                if (policy.subject == RouteRateLimitSubject.IDENTITY_SUBJECT && auth == "anonymous") {
+                    errors += "route '${route.id}' rate-limit policy '${policy.policyId}' requires authenticated identity"
+                }
+            }
         }
 
         val conflictingRoutes = config.routes

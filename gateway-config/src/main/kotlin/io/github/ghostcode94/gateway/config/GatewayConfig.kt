@@ -1,5 +1,7 @@
 package io.github.ghostcode94.gateway.config
 
+import com.fasterxml.jackson.annotation.JsonProperty
+
 data class GatewayConfig(
     val version: Int,
     val service: ServiceConfig,
@@ -88,8 +90,18 @@ data class DataManagementConfig(
 data class ProviderConfig(
     val type: String,
     val options: Map<String, String> = emptyMap(),
+    val readinessImpact: ProviderReadinessImpact = ProviderReadinessImpact.REQUIRED,
 ) {
-    override fun toString(): String = "ProviderConfig(type=$type, options=[REDACTED])"
+    override fun toString(): String =
+        "ProviderConfig(type=$type, readinessImpact=$readinessImpact, options=[REDACTED])"
+}
+
+enum class ProviderReadinessImpact {
+    @JsonProperty("required")
+    REQUIRED,
+
+    @JsonProperty("degraded")
+    DEGRADED,
 }
 
 data class RouteConfig(
@@ -118,4 +130,30 @@ data class UpstreamConfig(
 data class RoutePoliciesConfig(
     val auth: String,
     val forwardCredential: Boolean = false,
+    val rateLimits: List<RouteRateLimitPolicyConfig> = emptyList(),
 )
+
+data class RouteRateLimitPolicyConfig(
+    val provider: String,
+    val policyId: String,
+    val subject: RouteRateLimitSubject = RouteRateLimitSubject.CLIENT_ADDRESS,
+    val limit: Int,
+    val windowSeconds: Long,
+    val onUnavailable: RouteRateLimitUnavailableAction = RouteRateLimitUnavailableAction.DENY,
+)
+
+enum class RouteRateLimitSubject {
+    @JsonProperty("client-address")
+    CLIENT_ADDRESS,
+
+    @JsonProperty("identity-subject")
+    IDENTITY_SUBJECT,
+}
+
+enum class RouteRateLimitUnavailableAction {
+    @JsonProperty("allow")
+    ALLOW,
+
+    @JsonProperty("deny")
+    DENY,
+}
