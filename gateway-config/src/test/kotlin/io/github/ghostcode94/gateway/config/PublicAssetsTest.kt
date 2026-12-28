@@ -22,6 +22,12 @@ class PublicAssetsTest {
         assertEquals("https://json-schema.org/draft/2020-12/schema", tree["${'$'}schema"].textValue())
         assertTrue(tree["${'$'}defs"].has("route"))
         assertTrue(tree["properties"].has("dataManagement"))
+        assertEquals(
+            setOf("required", "degraded"),
+            tree["${'$'}defs"]["provider"]["properties"]["readinessImpact"]["enum"]
+                .map { it.textValue() }
+                .toSet(),
+        )
         assertTrue(tree["${'$'}defs"]["pluginArtifact"]["properties"].has("allowedRedirectHosts"))
         assertTrue(tree["${'$'}defs"]["pluginArtifact"]["properties"].has("basicAuth"))
         val basicAuth = tree["${'$'}defs"]["pluginArtifactBasicAuth"]
@@ -111,6 +117,7 @@ class PublicAssetsTest {
         assertEquals("env://GH_TOKEN", artifact.basicAuth?.passwordRef)
         val provider = config.dataManagement.providers.getValue("application-cache")
         assertEquals("modular-api-redis-data", provider.type)
+        assertEquals(ProviderReadinessImpact.REQUIRED, provider.readinessImpact)
         assertEquals("env://REDIS_URL", provider.options["redisUrlRef"])
         assertEquals("application", provider.options["namespace"])
         assertTrue(config.routes.isEmpty())

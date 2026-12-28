@@ -29,9 +29,16 @@ import java.util.ServiceLoader
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.logging.Logger
+
+private val gatewayPluginStartupLogger = Logger.getLogger("modular.gateway.startup")
 
 fun interface PluginArtifactFetcher {
     fun fetch(sourceUrl: URI, destination: Path, maxBytes: Long)
+}
+
+internal fun interface PluginArtifactIntegrityVerifier {
+    fun sha256(path: Path): String
 }
 
 interface RedirectAwarePluginArtifactFetcher : PluginArtifactFetcher {
@@ -350,6 +357,20 @@ object GatewayPluginLoader {
         artifactFetcher = artifactFetcher,
     )
 
+    internal fun loadWithIntegrityVerifier(
+        config: PluginsConfig,
+        configDirectory: Path,
+        integrityVerifier: PluginArtifactIntegrityVerifier,
+    ): LoadedGatewayPlugins = loadInternal(
+        config = config,
+        configDirectory = configDirectory,
+        secretResolver = EnvironmentSecretResolver(),
+        parentFirstPackagePrefixes = emptyList(),
+        childOnlyPackagePrefixes = emptyList(),
+        artifactFetcher = HttpsPluginArtifactFetcher,
+        integrityVerifier = integrityVerifier,
+    )
+
     private fun loadInternal(
         config: PluginsConfig,
         configDirectory: Path,
@@ -357,6 +378,7 @@ object GatewayPluginLoader {
         parentFirstPackagePrefixes: Collection<String>,
         childOnlyPackagePrefixes: Collection<String>,
         artifactFetcher: PluginArtifactFetcher,
+        integrityVerifier: PluginArtifactIntegrityVerifier = PluginArtifactIntegrityVerifier(::sha256),
     ): LoadedGatewayPlugins {
         if (config.artifacts.isEmpty()) return LoadedGatewayPlugins.empty()
 
@@ -367,7 +389,9 @@ object GatewayPluginLoader {
         val providers = mutableListOf<GatewayPluginProvider>()
         val classLoaders = mutableListOf<URLClassLoader>()
         try {
+            val preparedArtifacts = mutableListOf<PreparedPluginArtifact>()
             config.artifacts.forEach { artifact ->
+                val artifactStartedAt = System.nanoTime()
                 val jar = directory.resolve(artifact.file).normalize()
                 if (jar.parent != directory || Files.isSymbolicLink(jar)) {
                     errors += "plugin artifact '${artifact.id}' must be a regular non-symlink file in plugins.directory"
@@ -385,17 +409,15 @@ object GatewayPluginLoader {
                     errors += "plugin artifact '${artifact.id}' exceeds the maximum artifact size"
                     return@forEach
                 }
-                val actualDigest = sha256(jar)
-                val after = readAttributes(jar)
-                if (after == null || fileChanged(before, after)) {
-                    errors += "plugin artifact '${artifact.id}' changed while its integrity was being verified"
-                    return@forEach
-                }
-                if (!MessageDigest.isEqual(actualDigest.toByteArray(), artifact.sha256.toByteArray())) {
-                    errors += "plugin artifact '${artifact.id}' failed SHA-256 verification"
-                    return@forEach
-                }
+                preparedArtifacts += PreparedPluginArtifact(artifact, jar, before, artifactStartedAt)
+            }
 
+            val verifiedArtifacts = verifyArtifacts(preparedArtifacts, integrityVerifier, errors)
+            if (errors.isNotEmpty()) throw ConfigurationException(errors.distinct())
+
+            verifiedArtifacts.forEach { prepared ->
+                val artifact = prepared.artifact
+                val jar = prepared.jar
                 val classLoader = PluginClassLoader(
                     arrayOf(jar.toUri().toURL()),
                     GatewayPluginProvider::class.java.classLoader,
@@ -403,7 +425,12 @@ object GatewayPluginLoader {
                     childOnlyPackagePrefixes.toList(),
                 )
                 classLoaders += classLoader
+                val discoveryStartedAt = System.nanoTime()
                 val discovered = discoverFromJar(jar, classLoader, artifact.id, errors)
+                gatewayPluginStartupLogger.info(
+                    "gateway.startup.plugin step=discovery artifactId=${artifact.id} " +
+                        "durationMs=${(System.nanoTime() - discoveryStartedAt) / 1_000_000}"
+                )
                 if (discovered.size != 1) {
                     errors += "plugin artifact '${artifact.id}' must provide exactly one GatewayPluginProvider"
                     discovered.forEach { provider -> runCatching { provider.close() } }
@@ -412,6 +439,10 @@ object GatewayPluginLoader {
                 val provider = discovered.single()
                 providers += provider
                 validateProvider(artifact.id, provider, errors)
+                gatewayPluginStartupLogger.info(
+                    "gateway.startup.plugin step=total artifactId=${artifact.id} " +
+                        "durationMs=${(System.nanoTime() - prepared.startedAt) / 1_000_000}"
+                )
             }
 
             providers
@@ -458,6 +489,43 @@ object GatewayPluginLoader {
             if (cause is VirtualMachineError || cause is ThreadDeath) throw cause
             throw ConfigurationException(listOf("plugin loading failed"))
         }
+    }
+
+    private fun verifyArtifacts(
+        artifacts: List<PreparedPluginArtifact>,
+        integrityVerifier: PluginArtifactIntegrityVerifier,
+        errors: MutableList<String>,
+    ): List<PreparedPluginArtifact> = artifacts.mapNotNull { prepared ->
+        verifyArtifact(prepared, integrityVerifier, errors)
+    }
+
+    private fun verifyArtifact(
+        prepared: PreparedPluginArtifact,
+        integrityVerifier: PluginArtifactIntegrityVerifier,
+        errors: MutableList<String>,
+    ): PreparedPluginArtifact? {
+        val digestStartedAt = System.nanoTime()
+        val actualDigest = try {
+            integrityVerifier.sha256(prepared.jar)
+        } catch (_: Exception) {
+            errors += "plugin artifact '${prepared.artifact.id}' could not be verified"
+            return null
+        } finally {
+            gatewayPluginStartupLogger.info(
+                "gateway.startup.plugin step=integrity artifactId=${prepared.artifact.id} " +
+                    "durationMs=${(System.nanoTime() - digestStartedAt) / 1_000_000}"
+            )
+        }
+        val after = readAttributes(prepared.jar)
+        if (after == null || fileChanged(prepared.attributes, after)) {
+            errors += "plugin artifact '${prepared.artifact.id}' changed while its integrity was being verified"
+            return null
+        }
+        if (!MessageDigest.isEqual(actualDigest.toByteArray(), prepared.artifact.sha256.toByteArray())) {
+            errors += "plugin artifact '${prepared.artifact.id}' failed SHA-256 verification"
+            return null
+        }
+        return prepared
     }
 
     private fun resolvePluginDirectory(
@@ -704,6 +772,13 @@ object GatewayPluginLoader {
 
     private val ID = Regex("^[a-z][a-z0-9._-]{1,63}$")
     const val MAX_ARTIFACT_BYTES: Long = 64L * 1024L * 1024L
+
+    private data class PreparedPluginArtifact(
+        val artifact: PluginArtifactConfig,
+        val jar: Path,
+        val attributes: BasicFileAttributes,
+        val startedAt: Long,
+    )
 }
 
 private class PluginClassLoader(

@@ -1,5 +1,6 @@
 package io.github.ghostcode94.gateway.core
 
+import io.github.ghostcode94.gateway.config.ProviderReadinessImpact
 import io.github.ghostcode94.gateway.spi.HealthContributor
 import io.github.ghostcode94.gateway.spi.HealthResult
 import io.github.ghostcode94.gateway.spi.HealthStatus
@@ -18,6 +19,7 @@ data class HealthSnapshot(
 
 class HealthRegistry(
     private val contributors: List<HealthContributor>,
+    private val readinessImpacts: Map<String, ProviderReadinessImpact> = emptyMap(),
 ) {
     suspend fun readiness(): HealthSnapshot = coroutineScope {
         val checks = contributors
@@ -32,7 +34,12 @@ class HealthRegistry(
                     } catch (_: Exception) {
                         HealthResult(HealthStatus.DOWN, "check_failed")
                     }
-                    contributor.id to result
+                    contributor.id to when {
+                        result.status == HealthStatus.DOWN &&
+                            readinessImpacts[contributor.id] == ProviderReadinessImpact.DEGRADED ->
+                            result.copy(status = HealthStatus.DEGRADED)
+                        else -> result
+                    }
                 }
             }
             .awaitAll()

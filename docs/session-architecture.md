@@ -49,9 +49,9 @@ plugins:
   directory: /opt/gateway/plugins
   artifacts:
     - id: dual-session-auth
-      file: dual-session-gateway-plugin-0.2.3-plugin.jar
+      file: dual-session-gateway-plugin-0.2.8-plugin.jar
       sha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
-      sourceUrl: https://artifacts.example.test/session/dual-session-gateway-plugin-0.2.3-plugin.jar
+      sourceUrl: https://artifacts.example.test/session/dual-session-gateway-plugin-0.2.8-plugin.jar
 
 auth:
   providers:
@@ -81,10 +81,38 @@ rateLimit:
   providers:
     browser-rate-limit:
       type: dual-session-redis-rate-limit
+      readinessImpact: degraded
       options:
-        redisUrlRef: env://SESSION_REDIS_URL
+        redisUrlRef: env-fallback://RATE_LIMIT_REDIS_URL,SESSION_REDIS_URL
         redisCommandTimeoutMillis: "1500"
         redisKeyPrefix: "gateway:"
+
+keyManagement:
+  providers:
+    message-dek:
+      type: dual-session-aws-cloud-dek
+      readinessImpact: degraded
+      options:
+        redisUrlRef: env-fallback://DEK_CACHE_REDIS_URL,SESSION_REDIS_URL
+        redisCommandTimeoutMillis: "1500"
+        redisKeyPrefix: "dek-cache:"
+        dataKeyId: message-dek
+        cacheTtlSeconds: "86400"
+        plaintextTtlSeconds: "300"
+        awsRegion: us-east-1
+        awsKmsKeyId: env://AWS_MESSAGE_KMS_KEY_ID
+        awsParameterName: env://AWS_MESSAGE_DEK_PARAMETER_NAME
+
+dataManagement:
+  providers:
+    application-cache:
+      type: dual-session-redis-data-management
+      readinessImpact: degraded
+      options:
+        redisUrlRef: env-fallback://APPLICATION_CACHE_REDIS_URL,SESSION_REDIS_URL
+        redisCommandTimeoutMillis: "1500"
+        redisKeyPrefix: "cache:"
+        maxKeyBytes: "512"
 
 routes:
   - id: private-api
@@ -102,6 +130,36 @@ routes:
 ```
 
 This example uses the current `dual-session` plugin contract. Endpoints, artifact digest, namespace, tenant, issuer, and secrets are deployment values; the plugin factory remains the authoritative option validator.
+
+## Redis/Valkey workload isolation
+
+Provider instances are independent runtime bindings. A separately configured
+auth, rate-limit, key-management, or data-management provider resolves its own
+secret reference, creates its own plugin-owned client, contributes its own
+health, and closes independently. Gateway core does not pool these bindings or
+route their keys through a shared Redis abstraction.
+
+Use that boundary to separate workloads with different correctness and scaling
+requirements:
+
+| Workload | Endpoint | Required behavior |
+| --- | --- | --- |
+| Session records and subject revocation | `SESSION_REDIS_URL` | Authoritative, persistent, non-evicting, and fail closed |
+| Rate-limit counters | `RATE_LIMIT_REDIS_URL` | Short-lived and independently scalable; the host chooses fail-open/closed behavior |
+| Wrapped-DEK cache | `DEK_CACHE_REDIS_URL` | Cache-only; the owning plugin may fall back to its authoritative cloud key backend |
+| Application cache | `APPLICATION_CACHE_REDIS_URL` | Evictable product data with application-owned miss behavior |
+
+`env-fallback://PRIMARY,SESSION_REDIS_URL` is a staged migration aid supported
+by the stock environment resolver. It keeps a single-cache staging/Fly runtime
+working until `PRIMARY` is supplied. It does not replicate data, merge
+keyspaces, fail over after startup, or make the session store a global cache.
+Remove the session fallback once the dedicated endpoints are present.
+
+Assign `readinessImpact: degraded` only to providers whose callers can safely
+continue on a miss or unavailable result. Keep session authentication required.
+Multiple API regions may share a workload cache only when the cache topology,
+latency, eviction, and write-conflict behavior fit that workload; the gateway
+does not add cross-region replication or consistency.
 
 ## Runtime mapping
 
@@ -140,6 +198,7 @@ Do not replace session validation with a plain client-controllable subject heade
 | Validate credential and request proof | Maps result only | Delegates/maps | Authoritative | Via session client when required |
 | Issue, rotate, revoke, logout | No | Exposes optional operations | Yes | Initiates via operations/client |
 | Store session state and expiry | No | Uses authority-owned adapter | Yes | No |
+| Select/cache workload endpoints | Validates generic provider config | Resolves one endpoint per binding | Defines session-store requirements | Supplies deployment values and fallback behavior |
 | Domain authorization | No | No | No | Yes |
 | Gateway-to-upstream service credential | Injects configured secret | No | No | Verifies |
 
