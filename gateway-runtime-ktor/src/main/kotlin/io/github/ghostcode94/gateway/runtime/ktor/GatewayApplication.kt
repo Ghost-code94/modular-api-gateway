@@ -2,6 +2,8 @@ package io.github.ghostcode94.gateway.runtime.ktor
 
 import io.github.ghostcode94.gateway.core.IncomingRouteRequest
 import io.github.ghostcode94.gateway.core.ResolvedRoute
+import io.github.ghostcode94.gateway.core.RouteRateLimitOutcome
+import io.github.ghostcode94.gateway.core.enforceRouteRateLimits
 import io.github.ghostcode94.gateway.config.PathCanonicalizer
 import io.github.ghostcode94.gateway.config.RawQueryValidator
 import io.github.ghostcode94.gateway.config.NormalizedAuthority
@@ -361,6 +363,26 @@ internal suspend fun admitGatewayRequest(
                 call.respondError(HttpStatusCode.ServiceUnavailable, "authentication_unavailable")
                 return GatewayAdmissionResult(null, routeId, path)
             }
+        }
+    }
+
+    when (val outcome = enforceRouteRateLimits(
+        policies = resolved.route.policies.rateLimits,
+        clientAddress = clientAddress,
+        identity = call.gatewayIdentity(),
+        rateLimiters = runtime.components.rateLimiters,
+    )) {
+        RouteRateLimitOutcome.Allowed -> Unit
+        is RouteRateLimitOutcome.Rejected -> {
+            call.response.headers.append(HttpHeaders.CacheControl, "no-store")
+            call.response.headers.append(HttpHeaders.RetryAfter, outcome.retryAfterSeconds.toString())
+            call.respondError(HttpStatusCode.TooManyRequests, "rate_limit_exceeded")
+            return GatewayAdmissionResult(null, routeId, path)
+        }
+        RouteRateLimitOutcome.Unavailable -> {
+            call.response.headers.append(HttpHeaders.CacheControl, "no-store")
+            call.respondError(HttpStatusCode.ServiceUnavailable, "rate_limit_unavailable")
+            return GatewayAdmissionResult(null, routeId, path)
         }
     }
 

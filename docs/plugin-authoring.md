@@ -4,7 +4,7 @@ Plugins add authentication, rate-limit, key-management, and data-management prov
 
 ## Compatibility contract
 
-Plugins compile against `io.github.ghostcode94.gateway:gateway-spi:0.1.10` and expose one `GatewayPluginProvider` through Java `ServiceLoader`. SPI contract version `5` remains compatible with reviewed plugins compiled against gateway SPI `0.1.7`:
+Plugins compile against `io.github.ghostcode94.gateway:gateway-spi:0.1.12` and expose one `GatewayPluginProvider` through Java `ServiceLoader`. SPI contract version `5` remains compatible with reviewed plugins compiled against gateway SPI `0.1.7`:
 
 ```text
 META-INF/services/io.github.ghostcode94.gateway.spi.GatewayPluginProvider

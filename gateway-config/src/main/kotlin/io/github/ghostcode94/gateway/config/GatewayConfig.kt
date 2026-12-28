@@ -130,4 +130,30 @@ data class UpstreamConfig(
 data class RoutePoliciesConfig(
     val auth: String,
     val forwardCredential: Boolean = false,
+    val rateLimits: List<RouteRateLimitPolicyConfig> = emptyList(),
 )
+
+data class RouteRateLimitPolicyConfig(
+    val provider: String,
+    val policyId: String,
+    val subject: RouteRateLimitSubject = RouteRateLimitSubject.CLIENT_ADDRESS,
+    val limit: Int,
+    val windowSeconds: Long,
+    val onUnavailable: RouteRateLimitUnavailableAction = RouteRateLimitUnavailableAction.DENY,
+)
+
+enum class RouteRateLimitSubject {
+    @JsonProperty("client-address")
+    CLIENT_ADDRESS,
+
+    @JsonProperty("identity-subject")
+    IDENTITY_SUBJECT,
+}
+
+enum class RouteRateLimitUnavailableAction {
+    @JsonProperty("allow")
+    ALLOW,
+
+    @JsonProperty("deny")
+    DENY,
+}

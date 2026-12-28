@@ -93,6 +93,40 @@ class GatewayPluginLoaderTest {
     }
 
     @Test
+    fun `verifies every artifact before loading any provider`() {
+        val pluginDirectory = createTempDirectory("gateway-plugin-integrity-boundary")
+        val firstJar = createPluginJar(pluginDirectory.resolve("first.jar"))
+        val secondJar = createPluginJar(pluginDirectory.resolve("second.jar"))
+        val verifiedPaths = mutableListOf<Path>()
+        val config = PluginsConfig(
+            directory = pluginDirectory.toString(),
+            artifacts = listOf(
+                PluginArtifactConfig(
+                    id = "first-plugin",
+                    file = firstJar.fileName.toString(),
+                    sha256 = sha256(firstJar),
+                ),
+                PluginArtifactConfig(
+                    id = "second-plugin",
+                    file = secondJar.fileName.toString(),
+                    sha256 = "0".repeat(64),
+                ),
+            ),
+        )
+
+        val error = assertFailsWith<ConfigurationException> {
+            GatewayPluginLoader.loadWithIntegrityVerifier(config, pluginDirectory) { path ->
+                verifiedPaths.add(path)
+                sha256(path)
+            }
+        }
+
+        assertEquals(listOf(firstJar, secondJar), verifiedPaths)
+        assertTrue(error.message.orEmpty().contains("failed SHA-256 verification"))
+        assertTrue(!error.message.orEmpty().contains("descriptor id"))
+    }
+
+    @Test
     fun `does not replace an artifact created while its download is in progress`() {
         val sourceDirectory = createTempDirectory("gateway-plugin-race-source")
         val pluginDirectory = createTempDirectory("gateway-plugin-race-cache")
