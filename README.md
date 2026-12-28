@@ -19,6 +19,53 @@ The gateway is domain-neutral. Developers bring their own routes, upstreams,
 identity system, session authority, stores, secrets, deployment platform, and
 authorization rules.
 
+## Relationship to the session system and GhostCache API
+
+The gateway, [session_management_system](https://github.com/Ghost-code94/session_management_system),
+and [ghostcache-api](https://github.com/Ghost-code94/ghostcache-api) are separate
+repositories with different responsibilities. They do not imply three running
+services. GhostCache currently embeds this gateway and the separately
+distributed session plugin inside its API JVM:
+
+```text
+client -> ingress -> ghostcache-api JVM
+                       +-- gateway middleware -> session plugin -> Redis/Valkey
+                       |     admission             SID/CSRF validation
+                       +-- API handlers
+                             account checks and domain authorization
+                             -> generic gateway operations -> loaded plugins
+                             -> PostgreSQL
+```
+
+| Owner | Provides | Boundary |
+| --- | --- | --- |
+| This repository | Config validation, request/route admission, plugin loading/lifecycle, generic identity and operation SPIs, Ktor embedded adapter, standalone proxy | No session-specific Redis schema or GhostCache business logic |
+| Session system | Session/CSRF/cookie rules, session storage adapters, and plugins implementing authentication, session lifecycle, rate limits, application caching, and cloud DEK management | Separately published plugins depend on `gateway-spi`; gateway core does not compile against the session system |
+| GhostCache API | The Ktor host, login/OAuth/account checks, domain identity mapping, business authorization, routes, and PostgreSQL application data | Calls generic plugin operations instead of constructing its own session Redis clients |
+
+The API depends on `gateway-embedded-ktor16`, packages pinned session-plugin
+JARs into its image, and selects their provider types in gateway YAML. Request
+authentication produces an in-process `Identity`; the API maps that identity
+and checks account status without a second session-store validation pass.
+Login/logout/subject revocation use the configured plugin's `SessionOperations`
+binding, sharing the session manager used for authentication.
+
+Embedded mode means no gateway-to-API HTTP hop. The plugin still connects to
+Redis/Valkey and, for DEK operations, the configured cloud backend. It does not
+call the older external session-manager service in this integration. Session
+authority, rate-limit counters, application caches, and wrapped-DEK caches can
+use different endpoints. The API's additional mind-map cache provider comes
+from `modular-api-redis-plugin`, not from the session auth provider.
+
+GhostCache also runs an API-owned ingress-secret/host guard before embedded
+admission. Its trusted edge headers identify the ingress, not the browser user;
+embedded session authentication does not replace that independent boundary.
+
+The generic gateway remains domain-neutral and its session plugin is optional.
+The current GhostCache API, however, requires the embedded runtime at startup
+because its session, cache, and key-management adapters use those bindings.
+Standalone gateway support does not make that API's embedded dependency optional.
+
 ## Runtime Modes
 
 The same configuration model supports two runtimes.
