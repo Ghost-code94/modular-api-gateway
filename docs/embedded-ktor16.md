@@ -19,7 +19,7 @@ application, then depend on the embedded runtime:
 <dependency>
   <groupId>io.github.ghostcode94.gateway</groupId>
   <artifactId>gateway-embedded-ktor16</artifactId>
-  <version>0.1.9</version>
+  <version>0.1.12</version>
 </dependency>
 ```
 
@@ -92,7 +92,7 @@ data-management providers, aggregates plugin readiness, and closes provider
 resources when the Ktor application stops.
 
 Artifact `basicAuth.passwordRef` values use the embedded runtime's configured
-`SecretResolver`; the default resolver reads `env://NAME` from the API process.
+`SecretResolver`; the default resolver reads `env://NAME` from the API process and supports ordered, migration-safe references such as `env-fallback://APPLICATION_CACHE_REDIS_URL,SESSION_REDIS_URL`.
 A repository Actions secret is not automatically available to that JVM. Inject
 the package token through the API deployment's secret environment when an
 artifact must be downloaded. No token is needed after the verified JAR has been
@@ -108,13 +108,15 @@ For each request it:
 - enforces exact WebSocket `Origin` allowlists before upgrade;
 - enforces declared `Content-Length` against `security.maxRequestBodyBytes`;
 - invokes the route's configured authentication provider;
+- enforces configured route rate limits using the trusted client address or authenticated identity;
 - attaches admission, route ID, and generic identity attributes before the
   application's normal route handlers continue.
 
 Configured rate-limit providers are available to host code through
 `runtime.rateLimiter(providerId)` or `runtime.rateLimiterOrNull(providerId)`.
-The embedded middleware does not enforce rate limits automatically; the host API
-chooses the policy id, key, limit, and window for the operation being protected.
+The middleware enforces `routes[].policies.rateLimits` automatically. The host
+API can still choose a policy id, key, limit, and window directly when a policy
+depends on parsed application data rather than gateway request metadata.
 
 Configured key-management providers are available through
 `runtime.keyManagementOperations(providerId)`. Configured data-management

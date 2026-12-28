@@ -204,7 +204,7 @@ Do not configure a route as anonymous on the assumption that installing a plugin
 
 `AuthorizationPolicy` exists as an SPI but is not invoked. Configured API-key scopes are not enforced. Upstream services must authorize every domain operation.
 
-`RateLimiter` exists as an SPI and plugin-provided rate-limit providers can be configured, validated, started, and exposed to embedded hosts. The gateway core does not yet run automatic route-level rate-limit policies; an embedded API must call the configured `RateLimiter` explicitly, and a standalone deployment should still use outer rate controls until route-level execution is added.
+`RateLimiter` exists as an SPI and plugin-provided rate-limit providers can be configured, validated, started, and exposed to embedded hosts. Both runtimes enforce configured route-level policies after authentication and before dispatch. Policies can key on the trusted client address or authenticated identity, and must declare whether provider unavailability allows or denies the request. Embedded APIs should call the generic SPI explicitly only for domain-aware policies that require parsed application data.
 
 ## Not currently provided
 
@@ -212,7 +212,7 @@ Do not configure a route as anonymous on the assumption that installing a plugin
 - trusted-proxy CIDR evaluation or multi-hop `Forwarded`/`X-Forwarded-For` chain processing (the gateway supports only one explicitly configured, ingress-supplied client-IP header and rebuilds forwarding fields from it);
 - built-in stateful authentication or request-proof policy (optional plugins may provide them);
 - authorization policy execution;
-- automatic route-level rate limiting or abuse detection;
+- body- or domain-aware abuse detection (for example email/account/device keys);
 - automatic secret rotation;
 - dynamic service discovery or DNS pinning;
 - web application firewall behavior;

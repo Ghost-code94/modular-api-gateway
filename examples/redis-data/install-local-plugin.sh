@@ -32,7 +32,7 @@ if [ -n "$(git -C "$PLUGIN_ROOT" status --porcelain --untracked-files=all)" ]; t
 fi
 
 "$GATEWAY_ROOT/mvnw" -q -f "$GATEWAY_ROOT/pom.xml" -pl gateway-app -am -DskipTests package
-SPI_JAR="$GATEWAY_ROOT/gateway-spi/target/gateway-spi-0.1.9.jar"
+SPI_JAR="$GATEWAY_ROOT/gateway-spi/target/gateway-spi-0.1.10.jar"
 "$PLUGIN_ROOT/gradlew" -p "$PLUGIN_ROOT" clean check assemble -PgatewaySpiJar="$SPI_JAR"
 
 SOURCE_JAR="$PLUGIN_ROOT/build/libs/$PLUGIN_FILE"
