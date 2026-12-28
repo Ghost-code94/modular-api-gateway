@@ -68,7 +68,7 @@
         <maven.compiler.release>21</maven.compiler.release>
         <kotlin.compiler.jvmTarget>21</kotlin.compiler.jvmTarget>
         <kotlin.version>2.4.10</kotlin.version>
-        <ktor.version>3.5.1</ktor.version>
+        <ktor.version>3.5.2</ktor.version>
         <jackson.version>2.22.2</jackson.version>
         <logback.version>1.5.32</logback.version>
         <slf4j.version>2.0.19</slf4j.version>
