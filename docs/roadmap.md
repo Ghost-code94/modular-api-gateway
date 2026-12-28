@@ -9,7 +9,8 @@ This file separates current behavior from intended work. It is not a release-dat
 - Explicit anonymous or named-provider access for every route.
 - Built-in API-key authentication and generic plugin authentication outcomes.
 - Explicit, SHA-256-pinned plugin JARs discovered through `ServiceLoader`.
-- Verified local cache or optional bounded HTTPS acquisition with no redirects and atomic install.
+- Verified local cache or optional bounded HTTPS acquisition with explicit
+  redirect-host allowlists and atomic install.
 - SPI compatibility, descriptor/factory consistency, duplicate handling, lifecycle cleanup, and health aggregation.
 - Provider-specific optional challenge, generic 403 policy rejection, credential header/cookie stripping, and request-local identity.
 - Per-route secret-backed upstream request headers with inbound spoof stripping.
@@ -37,7 +38,7 @@ Provider-specific stateful authentication, issuance, revocation, expiry, cookie 
 
 ## Traffic and operations
 
-- Integrate typed rate limiting with explicit unavailable behavior.
+- Add richer domain-aware abuse signals while retaining typed route rate limits and explicit unavailable behavior.
 - Add metrics with bounded route/provider labels and trace propagation with a trust policy.
 - Add upstream concurrency limits and circuit breaking.
 - Add retries only for explicitly safe, replayable requests.

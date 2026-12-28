@@ -1,6 +1,9 @@
 package io.github.ghostcode94.gateway.config
 
 import io.github.ghostcode94.gateway.spi.AuthenticationProviderFactory
+import io.github.ghostcode94.gateway.spi.DataManagementProviderFactory
+import io.github.ghostcode94.gateway.spi.KeyManagementProviderFactory
+import io.github.ghostcode94.gateway.spi.RateLimitProviderFactory
 import java.net.URI
 
 class ConfigurationException(val errors: List<String>) : IllegalArgumentException(
@@ -22,11 +25,35 @@ class GatewayConfigValidator {
     fun validate(
         config: GatewayConfig,
         providerFactories: Collection<AuthenticationProviderFactory>,
+        rateLimitProviderFactories: Collection<RateLimitProviderFactory> = emptyList(),
+        keyManagementProviderFactories: Collection<KeyManagementProviderFactory> = emptyList(),
+        dataManagementProviderFactories: Collection<DataManagementProviderFactory> = emptyList(),
     ) {
         val errors = collectBaseErrors(config)
         val duplicateTypes = providerFactories.groupingBy { it.type }.eachCount().filterValues { it > 1 }.keys
         duplicateTypes.forEach { errors += "authentication provider type '$it' is registered more than once" }
         val factories = providerFactories.associateBy { it.type }
+        val duplicateRateLimitTypes = rateLimitProviderFactories
+            .groupingBy { it.type }
+            .eachCount()
+            .filterValues { it > 1 }
+            .keys
+        duplicateRateLimitTypes.forEach { errors += "rate limit provider type '$it' is registered more than once" }
+        val rateLimitFactories = rateLimitProviderFactories.associateBy { it.type }
+        val duplicateKeyManagementTypes = keyManagementProviderFactories
+            .groupingBy { it.type }
+            .eachCount()
+            .filterValues { it > 1 }
+            .keys
+        duplicateKeyManagementTypes.forEach { errors += "key-management provider type '$it' is registered more than once" }
+        val keyManagementFactories = keyManagementProviderFactories.associateBy { it.type }
+        val duplicateDataManagementTypes = dataManagementProviderFactories
+            .groupingBy { it.type }
+            .eachCount()
+            .filterValues { it > 1 }
+            .keys
+        duplicateDataManagementTypes.forEach { errors += "data-management provider type '$it' is registered more than once" }
+        val dataManagementFactories = dataManagementProviderFactories.associateBy { it.type }
 
         config.auth.providers.forEach { (id, provider) ->
             val factory = factories[provider.type]
@@ -40,6 +67,54 @@ class GatewayConfigValidator {
                 }
                 providerErrors.forEach { error ->
                     errors += "auth provider '$id' (${provider.type}): $error"
+                }
+            }
+        }
+
+        config.rateLimit.providers.forEach { (id, provider) ->
+            val factory = rateLimitFactories[provider.type]
+            if (factory == null) {
+                errors += "rate limit provider '$id' has unsupported type '${provider.type}'"
+            } else {
+                val providerErrors = try {
+                    factory.validate(provider.options.toMap())
+                } catch (_: Exception) {
+                    listOf("plugin validation failed")
+                }
+                providerErrors.forEach { error ->
+                    errors += "rate limit provider '$id' (${provider.type}): $error"
+                }
+            }
+        }
+
+        config.keyManagement.providers.forEach { (id, provider) ->
+            val factory = keyManagementFactories[provider.type]
+            if (factory == null) {
+                errors += "key-management provider '$id' has unsupported type '${provider.type}'"
+            } else {
+                val providerErrors = try {
+                    factory.validate(provider.options.toMap())
+                } catch (_: Exception) {
+                    listOf("plugin validation failed")
+                }
+                providerErrors.forEach { error ->
+                    errors += "key-management provider '$id' (${provider.type}): $error"
+                }
+            }
+        }
+
+        config.dataManagement.providers.forEach { (id, provider) ->
+            val factory = dataManagementFactories[provider.type]
+            if (factory == null) {
+                errors += "data-management provider '$id' has unsupported type '${provider.type}'"
+            } else {
+                val providerErrors = try {
+                    factory.validate(provider.options.toMap())
+                } catch (_: Exception) {
+                    listOf("plugin validation failed")
+                }
+                providerErrors.forEach { error ->
+                    errors += "data-management provider '$id' (${provider.type}): $error"
                 }
             }
         }
@@ -124,6 +199,27 @@ class GatewayConfigValidator {
                     errors += "plugin artifact '${artifact.id}' sourceUrl must be an absolute HTTPS URL without credentials or fragment"
                 }
             }
+            if (artifact.sourceUrl == null && artifact.allowedRedirectHosts.isNotEmpty()) {
+                errors += "plugin artifact '${artifact.id}' allowedRedirectHosts requires sourceUrl"
+            }
+            artifact.allowedRedirectHosts.forEach { host ->
+                validateHost("plugin artifact '${artifact.id}' allowed redirect host", host, errors)
+            }
+            artifact.basicAuth?.let { basicAuth ->
+                if (artifact.sourceUrl == null) {
+                    errors += "plugin artifact '${artifact.id}' basicAuth requires sourceUrl"
+                }
+                if (
+                    basicAuth.username.isBlank() ||
+                    basicAuth.username.containsUnsafeControl() ||
+                    ':' in basicAuth.username
+                ) {
+                    errors += "plugin artifact '${artifact.id}' basicAuth.username must be nonblank, single-line, and must not contain ':'"
+                }
+                if (basicAuth.passwordRef.isBlank() || basicAuth.passwordRef.containsUnsafeControl()) {
+                    errors += "plugin artifact '${artifact.id}' basicAuth.passwordRef requires a valid secret reference"
+                }
+            }
         }
 
         validatePath("management.livePath", config.management.livePath, errors)
@@ -156,6 +252,27 @@ class GatewayConfigValidator {
             if (id == "anonymous") errors += "auth provider id 'anonymous' is reserved for public access"
             if (!idPattern.matches(provider.type)) {
                 errors += "auth provider '$id' type '${provider.type}' must match ${idPattern.pattern}"
+            }
+        }
+
+        config.rateLimit.providers.forEach { (id, provider) ->
+            validateId("rate limit provider", id, errors)
+            if (!idPattern.matches(provider.type)) {
+                errors += "rate limit provider '$id' type '${provider.type}' must match ${idPattern.pattern}"
+            }
+        }
+
+        config.keyManagement.providers.forEach { (id, provider) ->
+            validateId("key-management provider", id, errors)
+            if (!idPattern.matches(provider.type)) {
+                errors += "key-management provider '$id' type '${provider.type}' must match ${idPattern.pattern}"
+            }
+        }
+
+        config.dataManagement.providers.forEach { (id, provider) ->
+            validateId("data-management provider", id, errors)
+            if (!idPattern.matches(provider.type)) {
+                errors += "data-management provider '$id' type '${provider.type}' must match ${idPattern.pattern}"
             }
         }
 
@@ -203,6 +320,29 @@ class GatewayConfigValidator {
             val auth = route.policies.auth
             if (auth != "anonymous" && auth !in config.auth.providers) {
                 errors += "route '${route.id}' references unknown auth provider '$auth'"
+            }
+            val duplicateRateLimitPolicyIds = route.policies.rateLimits
+                .groupingBy { it.policyId }
+                .eachCount()
+                .filterValues { it > 1 }
+                .keys
+            duplicateRateLimitPolicyIds.forEach {
+                errors += "route '${route.id}' rate-limit policy '$it' is configured more than once"
+            }
+            route.policies.rateLimits.forEach { policy ->
+                validateId("route '${route.id}' rate-limit policy", policy.policyId, errors)
+                if (policy.provider !in config.rateLimit.providers) {
+                    errors += "route '${route.id}' rate-limit policy '${policy.policyId}' references unknown provider '${policy.provider}'"
+                }
+                if (policy.limit !in 1..1_000_000) {
+                    errors += "route '${route.id}' rate-limit policy '${policy.policyId}' limit must be between 1 and 1000000"
+                }
+                if (policy.windowSeconds !in 1..2_592_000) {
+                    errors += "route '${route.id}' rate-limit policy '${policy.policyId}' windowSeconds must be between 1 and 2592000"
+                }
+                if (policy.subject == RouteRateLimitSubject.IDENTITY_SUBJECT && auth == "anonymous") {
+                    errors += "route '${route.id}' rate-limit policy '${policy.policyId}' requires authenticated identity"
+                }
             }
         }
 

@@ -6,7 +6,7 @@ COPY . .
 RUN --mount=type=cache,target=/root/.m2 \
     mvn -B -ntp -DskipTests package
 
-FROM eclipse-temurin:21-jre-alpine
+FROM eclipse-temurin:25-jre-alpine
 RUN addgroup -g 10001 -S gateway \
     && adduser -u 10001 -S -D -H -G gateway gateway
 WORKDIR /app

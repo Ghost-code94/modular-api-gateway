@@ -1,5 +1,7 @@
 package io.github.ghostcode94.gateway.config
 
+import com.fasterxml.jackson.annotation.JsonProperty
+
 data class GatewayConfig(
     val version: Int,
     val service: ServiceConfig,
@@ -8,6 +10,9 @@ data class GatewayConfig(
     val management: ManagementConfig = ManagementConfig(),
     val security: SecurityConfig = SecurityConfig(),
     val auth: AuthConfig = AuthConfig(),
+    val rateLimit: RateLimitConfig = RateLimitConfig(),
+    val keyManagement: KeyManagementConfig = KeyManagementConfig(),
+    val dataManagement: DataManagementConfig = DataManagementConfig(),
     val routes: List<RouteConfig> = emptyList(),
 )
 
@@ -21,6 +26,13 @@ data class PluginArtifactConfig(
     val file: String,
     val sha256: String,
     val sourceUrl: String? = null,
+    val allowedRedirectHosts: Set<String> = emptySet(),
+    val basicAuth: PluginArtifactBasicAuthConfig? = null,
+)
+
+data class PluginArtifactBasicAuthConfig(
+    val username: String,
+    val passwordRef: String,
 )
 
 data class ServiceConfig(
@@ -63,11 +75,33 @@ data class AuthConfig(
     val providers: Map<String, ProviderConfig> = emptyMap(),
 )
 
+data class RateLimitConfig(
+    val providers: Map<String, ProviderConfig> = emptyMap(),
+)
+
+data class KeyManagementConfig(
+    val providers: Map<String, ProviderConfig> = emptyMap(),
+)
+
+data class DataManagementConfig(
+    val providers: Map<String, ProviderConfig> = emptyMap(),
+)
+
 data class ProviderConfig(
     val type: String,
     val options: Map<String, String> = emptyMap(),
+    val readinessImpact: ProviderReadinessImpact = ProviderReadinessImpact.REQUIRED,
 ) {
-    override fun toString(): String = "ProviderConfig(type=$type, options=[REDACTED])"
+    override fun toString(): String =
+        "ProviderConfig(type=$type, readinessImpact=$readinessImpact, options=[REDACTED])"
+}
+
+enum class ProviderReadinessImpact {
+    @JsonProperty("required")
+    REQUIRED,
+
+    @JsonProperty("degraded")
+    DEGRADED,
 }
 
 data class RouteConfig(
@@ -96,4 +130,30 @@ data class UpstreamConfig(
 data class RoutePoliciesConfig(
     val auth: String,
     val forwardCredential: Boolean = false,
+    val rateLimits: List<RouteRateLimitPolicyConfig> = emptyList(),
 )
+
+data class RouteRateLimitPolicyConfig(
+    val provider: String,
+    val policyId: String,
+    val subject: RouteRateLimitSubject = RouteRateLimitSubject.CLIENT_ADDRESS,
+    val limit: Int,
+    val windowSeconds: Long,
+    val onUnavailable: RouteRateLimitUnavailableAction = RouteRateLimitUnavailableAction.DENY,
+)
+
+enum class RouteRateLimitSubject {
+    @JsonProperty("client-address")
+    CLIENT_ADDRESS,
+
+    @JsonProperty("identity-subject")
+    IDENTITY_SUBJECT,
+}
+
+enum class RouteRateLimitUnavailableAction {
+    @JsonProperty("allow")
+    ALLOW,
+
+    @JsonProperty("deny")
+    DENY,
+}
