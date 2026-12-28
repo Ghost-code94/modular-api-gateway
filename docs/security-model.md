@@ -185,19 +185,26 @@ Choose the request limit with concurrent heap use in mind. Also configure connec
 
 ## Plugin artifacts
 
-Plugin code is fully trusted process code. The loader requires an explicit artifact ID, filename, and lowercase SHA-256. An optional HTTPS source is used only when the file is absent. Redirects are disabled, connection/request timeouts and a 64 MiB cap are enforced, and content is verified before an atomic non-replacing move. A cached mismatch fails closed.
+Plugin code is fully trusted process code. The loader requires an explicit artifact ID, filename, and lowercase SHA-256. An optional HTTPS source is used only when the file is absent. Private sources can use secret-resolver-backed HTTP Basic authentication; the password is never configured in the URL and authentication is stripped from every redirect. Redirects are disabled by default; an artifact can allow at most three HTTPS redirects to exact configured hostnames on the default TLS port. A 5-second connect timeout, one 30-second download deadline, and a 64 MiB cap are enforced, and content is verified before it is atomically hard-linked into place without replacement. A cached mismatch fails closed. A cached verified artifact requires neither the source credential nor a network request.
 
 These controls provide allowlisting and integrity, not sandboxing or code review. Pin immutable releases, scan artifacts and their bundled dependencies, protect writable plugin directories, and prefer a read-only pre-provisioned directory where runtime acquisition is unnecessary.
 
 ## External stateful authentication
 
-The gateway SPI has no session or token-store types. A separately distributed provider plugin may read cookies, validate request proofs, and call an external authority, then map the result to generic outcomes. Issuance, rotation, revocation, cookie policy, persistence, and authority credentials remain outside gateway core.
+The gateway SPI has no session-store or token-store abstraction. A separately
+distributed provider plugin may read cookies, validate request proofs, and call
+its authority, then map the result to generic outcomes. It may also expose
+optional `SessionOperations` for issue, clear, expiry, and subject-revocation
+commands. Cookie policy, persistence, Redis keyspace, and authority credentials
+remain outside gateway core and inside the plugin/authority project.
 
 Do not configure a route as anonymous on the assumption that installing a plugin protects it. A route must explicitly select a configured provider. See [External session authority integration](session-architecture.md).
 
 ## Authorization and rate limiting
 
-`AuthorizationPolicy` and `RateLimiter` exist as SPIs but are not invoked. Configured API-key scopes are not enforced. Upstream services must authorize every domain operation and deployment infrastructure must supply rate controls where needed.
+`AuthorizationPolicy` exists as an SPI but is not invoked. Configured API-key scopes are not enforced. Upstream services must authorize every domain operation.
+
+`RateLimiter` exists as an SPI and plugin-provided rate-limit providers can be configured, validated, started, and exposed to embedded hosts. Both runtimes enforce configured route-level policies after authentication and before dispatch. Policies can key on the trusted client address or authenticated identity, and must declare whether provider unavailability allows or denies the request. Embedded APIs should call the generic SPI explicitly only for domain-aware policies that require parsed application data.
 
 ## Not currently provided
 
@@ -205,7 +212,7 @@ Do not configure a route as anonymous on the assumption that installing a plugin
 - trusted-proxy CIDR evaluation or multi-hop `Forwarded`/`X-Forwarded-For` chain processing (the gateway supports only one explicitly configured, ingress-supplied client-IP header and rebuilds forwarding fields from it);
 - built-in stateful authentication or request-proof policy (optional plugins may provide them);
 - authorization policy execution;
-- rate limiting or abuse detection;
+- body- or domain-aware abuse detection (for example email/account/device keys);
 - automatic secret rotation;
 - dynamic service discovery or DNS pinning;
 - web application firewall behavior;
