@@ -2,6 +2,7 @@ package io.github.ghostcode94.gateway.app
 
 import io.github.ghostcode94.gateway.config.ConfigurationException
 import io.github.ghostcode94.gateway.config.GatewayConfigLoader
+import io.github.ghostcode94.gateway.core.EnvironmentSecretResolver
 import io.github.ghostcode94.gateway.core.GatewayPluginLoader
 import io.github.ghostcode94.gateway.runtime.ktor.GatewayRuntime
 import io.github.ghostcode94.gateway.runtime.ktor.installGateway
@@ -17,6 +18,7 @@ fun main(args: Array<String>) {
     val log = LoggerFactory.getLogger("modular.gateway.bootstrap")
     val environment = System.getenv()
     val configPath = resolveConfigPath(args, environment)
+    val secretResolver = EnvironmentSecretResolver(environment)
 
     val config = try {
         GatewayConfigLoader(environment).load(configPath)
@@ -32,6 +34,7 @@ fun main(args: Array<String>) {
         GatewayPluginLoader.load(
             config = config.plugins,
             configDirectory = configPath.toAbsolutePath().normalize().parent ?: Path(".").toAbsolutePath(),
+            secretResolver = secretResolver,
         )
     } catch (cause: ConfigurationException) {
         log.error(cause.message)
@@ -39,7 +42,11 @@ fun main(args: Array<String>) {
     }
 
     val runtime = try {
-        GatewayRuntime.create(config, pluginProviders = loadedPlugins.providers)
+        GatewayRuntime.create(
+            config = config,
+            secretResolver = secretResolver,
+            pluginProviders = loadedPlugins.providers,
+        )
     } catch (cause: ConfigurationException) {
         loadedPlugins.close()
         log.error(cause.message)

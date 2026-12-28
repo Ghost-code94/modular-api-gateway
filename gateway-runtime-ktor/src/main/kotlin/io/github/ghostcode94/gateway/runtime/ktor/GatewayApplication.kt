@@ -2,10 +2,13 @@ package io.github.ghostcode94.gateway.runtime.ktor
 
 import io.github.ghostcode94.gateway.core.IncomingRouteRequest
 import io.github.ghostcode94.gateway.core.ResolvedRoute
+import io.github.ghostcode94.gateway.core.RouteRateLimitOutcome
+import io.github.ghostcode94.gateway.core.enforceRouteRateLimits
 import io.github.ghostcode94.gateway.config.PathCanonicalizer
 import io.github.ghostcode94.gateway.config.RawQueryValidator
 import io.github.ghostcode94.gateway.config.NormalizedAuthority
 import io.github.ghostcode94.gateway.config.WebSocketOriginNormalizer
+import io.github.ghostcode94.gateway.spi.AuthenticationProviderBinding
 import io.github.ghostcode94.gateway.spi.AuthenticationResult
 import io.github.ghostcode94.gateway.spi.CredentialDisposition
 import io.github.ghostcode94.gateway.spi.Identity
@@ -337,9 +340,15 @@ internal suspend fun admitGatewayRequest(
             call.toRequestMetadata(path, authority, clientAddress),
         )) {
             is AuthenticationResult.Authenticated -> call.attributes.put(GatewayIdentityKey, result.identity)
-            AuthenticationResult.MissingCredentials,
-            AuthenticationResult.InvalidCredentials,
-            -> {
+            AuthenticationResult.MissingCredentials -> {
+                provider.challenge?.let { challenge ->
+                    call.response.headers.append(HttpHeaders.WWWAuthenticate, challenge)
+                }
+                call.respondError(HttpStatusCode.Unauthorized, "authentication_required")
+                return GatewayAdmissionResult(null, routeId, path)
+            }
+            AuthenticationResult.InvalidCredentials -> {
+                call.expireProviderCookies(provider)
                 provider.challenge?.let { challenge ->
                     call.response.headers.append(HttpHeaders.WWWAuthenticate, challenge)
                 }
@@ -357,11 +366,37 @@ internal suspend fun admitGatewayRequest(
         }
     }
 
+    when (val outcome = enforceRouteRateLimits(
+        policies = resolved.route.policies.rateLimits,
+        clientAddress = clientAddress,
+        identity = call.gatewayIdentity(),
+        rateLimiters = runtime.components.rateLimiters,
+    )) {
+        RouteRateLimitOutcome.Allowed -> Unit
+        is RouteRateLimitOutcome.Rejected -> {
+            call.response.headers.append(HttpHeaders.CacheControl, "no-store")
+            call.response.headers.append(HttpHeaders.RetryAfter, outcome.retryAfterSeconds.toString())
+            call.respondError(HttpStatusCode.TooManyRequests, "rate_limit_exceeded")
+            return GatewayAdmissionResult(null, routeId, path)
+        }
+        RouteRateLimitOutcome.Unavailable -> {
+            call.response.headers.append(HttpHeaders.CacheControl, "no-store")
+            call.respondError(HttpStatusCode.ServiceUnavailable, "rate_limit_unavailable")
+            return GatewayAdmissionResult(null, routeId, path)
+        }
+    }
+
     return GatewayAdmissionResult(
         request = AdmittedGatewayRequest(path, rawQuery, origin, resolved, clientAddress),
         routeId = routeId,
         logPath = path,
     )
+}
+
+private fun ApplicationCall.expireProviderCookies(provider: AuthenticationProviderBinding) {
+    provider.sessionOperations?.expireCookies().orEmpty().forEach { header ->
+        response.headers.append(HttpHeaders.SetCookie, header, safeOnly = false)
+    }
 }
 
 private suspend fun forward(
