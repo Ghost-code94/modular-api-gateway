@@ -1,9 +1,6 @@
 name: Publish Maven Package
 
 on:
-  release:
-    types:
-      - created
   workflow_dispatch:
 
 permissions:
@@ -25,8 +22,92 @@ jobs:
           server-id: github
           server-username: MAVEN_USERNAME
           server-password: MAVEN_PASSWORD
-      - name: Publish package
-        run: ./mvnw -B -ntp deploy
+      - name: Resolve package version
+        id: package
+        run: |
+          set -euo pipefail
+          version="$(./mvnw -q -ntp help:evaluate -Dexpression=project.version -DforceStdout)"
+          if [[ -z "$version" ]]; then
+            echo "::error::Unable to resolve project version from Maven"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Check published package version
+        id: publish-gate
         env:
-          MAVEN_USERNAME: ${{ github.actor }}
+          MAVEN_USERNAME: ${{ github.repository_owner }}
           MAVEN_PASSWORD: ${{ secrets.GH_TOKEN }}
+          PACKAGE_VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${MAVEN_PASSWORD}" ]]; then
+            echo "::error::GH_TOKEN secret is required to inspect GitHub Packages"
+            exit 1
+          fi
+
+          artifacts=(
+            modular-api-gateway-parent
+            gateway-spi
+            gateway-config
+            gateway-core
+            gateway-runtime-ktor
+            gateway-embedded-ktor16
+            gateway-app
+          )
+          published=0
+          missing=0
+          missing_parent=false
+          missing_modules=()
+
+          for artifact in "${artifacts[@]}"; do
+            metadata_file="/tmp/${artifact}-maven-metadata.xml"
+            metadata_url="https://maven.pkg.github.com/${GITHUB_REPOSITORY}/io/github/ghostcode94/gateway/${artifact}/maven-metadata.xml"
+            status="$(curl -sS -u "${MAVEN_USERNAME}:${MAVEN_PASSWORD}" -o "$metadata_file" -w "%{http_code}" "$metadata_url")"
+            if [[ "$status" == "200" ]] && grep -q "<version>${PACKAGE_VERSION}</version>" "$metadata_file"; then
+              published=$((published + 1))
+            else
+              missing=$((missing + 1))
+              if [[ "$artifact" == "modular-api-gateway-parent" ]]; then
+                missing_parent=true
+              else
+                case "$artifact" in
+                  gateway-spi) missing_modules+=("gateway-spi") ;;
+                  gateway-config) missing_modules+=("gateway-config") ;;
+                  gateway-core) missing_modules+=("gateway-core") ;;
+                  gateway-runtime-ktor) missing_modules+=("gateway-runtime-ktor") ;;
+                  gateway-embedded-ktor16) missing_modules+=("gateway-embedded-ktor16") ;;
+                  gateway-app) missing_modules+=("gateway-app") ;;
+                esac
+              fi
+            fi
+          done
+
+          if [[ "$published" -eq "${#artifacts[@]}" ]]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "All gateway packages version ${PACKAGE_VERSION} already exist; skipping publish."
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "publish_parent=${missing_parent}" >> "$GITHUB_OUTPUT"
+            echo "publish_modules=$(IFS=,; echo "${missing_modules[*]}")" >> "$GITHUB_OUTPUT"
+            if [[ "$published" -eq 0 ]]; then
+              echo "No gateway packages version ${PACKAGE_VERSION} exist; publishing all packages."
+            else
+              echo "Gateway package version ${PACKAGE_VERSION} is partially published (${published} published, ${missing} missing); publishing missing packages only."
+            fi
+          fi
+      - name: Build reactor for deploy
+        if: steps.publish-gate.outputs.publish == 'true'
+        run: ./mvnw -B -ntp -DskipTests install
+      - name: Publish parent package
+        if: steps.publish-gate.outputs.publish == 'true' && steps.publish-gate.outputs.publish_parent == 'true'
+        run: ./mvnw -B -ntp -N deploy
+        env:
+          MAVEN_USERNAME: ${{ github.repository_owner }}
+          MAVEN_PASSWORD: ${{ secrets.GH_TOKEN }}
+      - name: Publish module packages
+        if: steps.publish-gate.outputs.publish == 'true' && steps.publish-gate.outputs.publish_modules != ''
+        run: ./mvnw -B -ntp -DskipTests -pl "${PUBLISH_MODULES}" deploy
+        env:
+          MAVEN_USERNAME: ${{ github.repository_owner }}
+          MAVEN_PASSWORD: ${{ secrets.GH_TOKEN }}
+          PUBLISH_MODULES: ${{ steps.publish-gate.outputs.publish_modules }}

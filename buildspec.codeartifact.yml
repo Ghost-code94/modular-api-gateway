@@ -1,0 +1,79 @@
+version: 0.2
+
+env:
+  shell: bash
+
+phases:
+  install:
+    runtime-versions:
+      java: corretto21
+  pre_build:
+    commands:
+      - 'test -n "$CODEARTIFACT_DOMAIN" || { echo "CODEARTIFACT_DOMAIN is required"; exit 1; }'
+      - 'test -n "$CODEARTIFACT_REPOSITORY" || { echo "CODEARTIFACT_REPOSITORY is required"; exit 1; }'
+      - 'export CODEARTIFACT_DOMAIN_OWNER="${CODEARTIFACT_DOMAIN_OWNER:-$(aws sts get-caller-identity --query Account --output text)}"'
+      - 'export CODEARTIFACT_AUTH_TOKEN="$(aws codeartifact get-authorization-token --domain "$CODEARTIFACT_DOMAIN" --domain-owner "$CODEARTIFACT_DOMAIN_OWNER" --query authorizationToken --output text)"'
+      - 'export CODEARTIFACT_MAVEN_URL="$(aws codeartifact get-repository-endpoint --domain "$CODEARTIFACT_DOMAIN" --domain-owner "$CODEARTIFACT_DOMAIN_OWNER" --repository "$CODEARTIFACT_REPOSITORY" --format maven --query repositoryEndpoint --output text)"'
+      - mkdir -p "$HOME/.m2"
+      - |
+        cat > "$HOME/.m2/settings.xml" <<EOF
+        <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
+                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                  xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.2.0 https://maven.apache.org/xsd/settings-1.2.0.xsd">
+          <servers>
+            <server>
+              <id>codeartifact</id>
+              <username>aws</username>
+              <password>${CODEARTIFACT_AUTH_TOKEN}</password>
+            </server>
+          </servers>
+        </settings>
+        EOF
+  build:
+    commands:
+      - chmod +x ./mvnw
+      - 'export GATEWAY_VERSION="$(./mvnw -q -ntp help:evaluate -Dexpression=project.version -DforceStdout)"'
+      - 'test -n "$GATEWAY_VERSION" || { echo "Unable to resolve Maven project version"; exit 1; }'
+      - ./mvnw -B -ntp clean verify
+      - ./mvnw -B -ntp -DskipTests install
+      - |
+        gateway_package_version_exists() {
+          local package_name="$1"
+          aws codeartifact list-package-versions \
+            --domain "$CODEARTIFACT_DOMAIN" \
+            --domain-owner "$CODEARTIFACT_DOMAIN_OWNER" \
+            --repository "$CODEARTIFACT_REPOSITORY" \
+            --format maven \
+            --namespace io.github.ghostcode94.gateway \
+            --package "$package_name" \
+            --query "versions[?version=='${GATEWAY_VERSION}'].version | [0]" \
+            --output text 2>/tmp/codeartifact-gateway-package-check.err | grep -Fxq "$GATEWAY_VERSION"
+        }
+        publish_gateway_package_if_missing() {
+          local package_name="$1"
+          local module_name="${2:-}"
+          if gateway_package_version_exists "$package_name"; then
+            echo "CodeArtifact package ${package_name}:${GATEWAY_VERSION} already exists; skipping."
+          elif [ -z "$module_name" ]; then
+            ./mvnw -B -ntp -N deploy -Ddeploy.repository.id=codeartifact -Ddeploy.repository.url="$CODEARTIFACT_MAVEN_URL"
+          else
+            ./mvnw -B -ntp -DskipTests -pl "$module_name" deploy -Ddeploy.repository.id=codeartifact -Ddeploy.repository.url="$CODEARTIFACT_MAVEN_URL"
+          fi
+        }
+
+        publish_gateway_package_if_missing modular-api-gateway-parent
+        publish_gateway_package_if_missing gateway-spi gateway-spi
+        publish_gateway_package_if_missing gateway-config gateway-config
+        publish_gateway_package_if_missing gateway-core gateway-core
+        publish_gateway_package_if_missing gateway-runtime-ktor gateway-runtime-ktor
+        publish_gateway_package_if_missing gateway-embedded-ktor16 gateway-embedded-ktor16
+        publish_gateway_package_if_missing gateway-app gateway-app
+      - mkdir -p build/artifacts
+      - 'cp gateway-app/target/modular-api-gateway.jar "build/artifacts/modular-api-gateway-${GATEWAY_VERSION}.jar"'
+      - 'sha256sum "build/artifacts/modular-api-gateway-${GATEWAY_VERSION}.jar" > "build/artifacts/modular-api-gateway-${GATEWAY_VERSION}.jar.sha256"'
+
+artifacts:
+  files:
+    - build/artifacts/modular-api-gateway-*.jar
+    - build/artifacts/modular-api-gateway-*.jar.sha256
+  discard-paths: yes

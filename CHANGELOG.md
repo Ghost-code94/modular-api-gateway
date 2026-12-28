@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.1.14 - 2026-08-28
+
+- Keep the verify-before-classload boundary from 0.1.13 while restoring serial artifact hashing after production-like shared-CPU measurements showed parallel hashing increased cold-start time.
+
+## 0.1.13 - 2026-08-28
+
+- Verify independent pinned plugin artifacts concurrently with a bounded worker pool, while completing all integrity checks before any plugin classloading or discovery.
+
+## 0.1.12 - 2026-08-28
+
+- Added granular startup timings for configuration loading and validation, plugin integrity/discovery, plugin activation, and every provider binding.
+
+## 0.1.11 - 2026-08-25
+
+- Added typed route-level rate-limit policies with trusted client-address and authenticated-identity subjects.
+- Enforced the same policies in standalone and embedded Ktor admission, including explicit fail-open/fail-closed behavior and `Retry-After` responses.
+
+## 0.1.10 - 2026-08-22
+
+- Added per-provider readiness impact so optional cache failures can degrade health without removing a healthy application instance from service.
+- Added bounded `env-fallback://PRIMARY,FALLBACK` secret references for staged workload endpoint separation.
+
 All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project intends to use [Semantic Versioning](https://semver.org/spec/v2.0.0.html) after its public API and release process stabilize.
@@ -26,6 +48,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Public architecture, security, configuration, plugin authoring, provenance, and external session-authority migration documentation.
 - Generated third-party license inventory and merged notices in the executable JAR and container.
 - Explicit GET-only WebSocket routes with pre-upgrade provider authentication, exact origin allowlists, sanitized two-hop handshakes, bounded connection leases/frame queues, and bidirectional relay/close behavior.
+- Generic data-management provider configuration, embedded operation access,
+  lifecycle coverage, and a separately installed Redis plugin development example.
+- Opt-in, host-allowlisted HTTPS redirects for immutable checksum-pinned plugin
+  release assets.
+- Secret-resolver-backed HTTP Basic authentication for private plugin artifacts,
+  with credentials limited to the initial source URL and omitted from redirects.
+- Opt-in child-only package prefixes for embedded plugins, preventing missing
+  dependency classes from falling back to incompatible host versions.
 
 ### Security
 
@@ -40,7 +70,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Configured graceful shutdown timings are applied to the Netty engine.
 - Request paths are canonicalized before policy selection; ambiguous paths and malformed queries fail with stable `400` responses.
 - Runtime configuration is defensively snapshotted, and secret-bearing SPI values have redacted string forms.
-- Existing mismatched plugin artifacts are never overwritten; downloads are size/time bounded, do not follow redirects, and load only after digest verification.
+- Existing mismatched plugin artifacts are never overwritten; downloads are size/time bounded, reject unapproved redirects, and load only after digest verification.
+- Child-only plugin packages fail closed when their artifact runtime closure is
+  incomplete; built-in and explicit parent-first packages retain precedence.
 - Route-injected request header names are always stripped from inbound traffic and their retained secret buffers are erased on shutdown.
 - Cookie-authenticated WebSocket routes reject missing, duplicate, malformed, and unlisted origins before upgrade or upstream connection, and never forward client handshake keys, extensions, or subprotocol offers.
 - Established WebSockets expire after a strict bounded lease and require an authenticated reconnect, limiting stale handshake authorization after logout, expiry, revocation, or role changes.

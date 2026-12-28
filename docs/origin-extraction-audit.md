@@ -35,12 +35,12 @@ The extraction target is deliberately smaller: accept a request, select an expli
 | Health | Replace | `HealthContributor` aggregation; no database-specific health in core |
 | Authorization | Define a narrow contract | Future coarse edge policy; upstream keeps domain authorization |
 | Rate limiting | Define a narrow contract | Future typed policy with explicit unavailable behavior |
-| Session lookup | External plugin | Separately distributed authenticator delegates to its authoritative service; no session contract in gateway |
+| Session lookup | External plugin | Separately distributed authenticator delegates to its authoritative implementation; no session storage contract in gateway |
 | Account and organization routes | Leave upstream | Product service |
 | Cache/repository/media workflows | Leave upstream | Product services |
 | Billing and payment callbacks | Leave upstream | Billing service with provider-specific verification |
 | OAuth login/callback flows | Leave upstream | Authentication service or BFF |
-| Session issuance, rotation, and logout | Leave upstream | External session-manager service/lifecycle component |
+| Session issuance, rotation, and logout | Leave upstream/plugin-owned | Embedded hosts may call optional plugin-owned `SessionOperations`; gateway core still owns no session store |
 | CSRF issuance | Leave with browser session owner | A provider plugin may map failed proof to generic forbidden; gateway core has no proof model |
 | Database access and migrations | Remove | Gateway core is stateless and has no database dependency |
 | Cloud SDKs and deployment resources | Remove | Deployment repository or operator configuration |

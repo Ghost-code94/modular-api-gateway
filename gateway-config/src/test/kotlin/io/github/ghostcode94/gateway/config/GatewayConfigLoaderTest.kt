@@ -5,6 +5,11 @@ import com.fasterxml.jackson.core.JsonProcessingException
 import io.github.ghostcode94.gateway.spi.AuthenticationProviderBinding
 import io.github.ghostcode94.gateway.spi.AuthenticationProviderContext
 import io.github.ghostcode94.gateway.spi.AuthenticationProviderFactory
+import io.github.ghostcode94.gateway.spi.RateLimitProviderBinding
+import io.github.ghostcode94.gateway.spi.RateLimitProviderContext
+import io.github.ghostcode94.gateway.spi.RateLimitProviderFactory
+import io.github.ghostcode94.gateway.spi.RateLimitDecision
+import io.github.ghostcode94.gateway.spi.RateLimiter
 import java.nio.file.Files
 import kotlin.io.path.createTempFile
 import kotlin.io.path.writeText
@@ -46,6 +51,41 @@ class GatewayConfigLoaderTest {
     }
 
     @Test
+    fun `performs rate limit provider validation only after factories are discovered`() {
+        val config = GatewayConfig(
+            version = 1,
+            service = ServiceConfig("test"),
+            rateLimit = RateLimitConfig(
+                providers = mapOf(
+                    "redis-limiter" to ProviderConfig("custom-limiter", mapOf("required" to "")),
+                ),
+            ),
+        )
+
+        GatewayConfigValidator().validateBase(config)
+        val factory = object : RateLimitProviderFactory {
+            override val type: String = "custom-limiter"
+
+            override fun validate(options: Map<String, String>): List<String> =
+                if (options["required"].isNullOrBlank()) listOf("requires options.required") else emptyList()
+
+            override fun create(context: RateLimitProviderContext): RateLimitProviderBinding =
+                RateLimitProviderBinding(limiter = RateLimiter { _ -> RateLimitDecision.Allowed() })
+        }
+
+        val error = assertFailsWith<ConfigurationException> {
+            GatewayConfigValidator().validate(
+                config,
+                providerFactories = emptyList(),
+                rateLimitProviderFactories = listOf(factory)
+            )
+        }
+
+        assertTrue(error.message.orEmpty().contains("rate limit provider 'redis-limiter' (custom-limiter)"))
+        assertTrue(error.message.orEmpty().contains("requires options.required"))
+    }
+
+    @Test
     fun `validates pinned plugin artifact metadata and HTTPS sources`() {
         val invalid = GatewayConfig(
             version = 1,
@@ -70,6 +110,148 @@ class GatewayConfigLoaderTest {
         assertTrue(error.message.orEmpty().contains("single .jar filename"))
         assertTrue(error.message.orEmpty().contains("64 lowercase hexadecimal"))
         assertTrue(error.message.orEmpty().contains("absolute HTTPS URL"))
+    }
+
+    @Test
+    fun `redirect hosts are explicit validated artifact policy`() {
+        val valid = GatewayConfig(
+            version = 1,
+            service = ServiceConfig("test"),
+            plugins = PluginsConfig(
+                artifacts = listOf(
+                    PluginArtifactConfig(
+                        id = "test-plugin",
+                        file = "test-plugin.jar",
+                        sha256 = "0".repeat(64),
+                        sourceUrl = "https://github.com/example/plugin/releases/download/v1/plugin.jar",
+                        allowedRedirectHosts = setOf("release-assets.githubusercontent.com"),
+                    ),
+                ),
+            ),
+        )
+
+        GatewayConfigValidator().validateBase(valid)
+
+        val withoutSource = valid.copy(
+            plugins = PluginsConfig(
+                artifacts = listOf(
+                    valid.plugins.artifacts.single().copy(sourceUrl = null),
+                ),
+            ),
+        )
+        val missingSourceError = assertFailsWith<ConfigurationException> {
+            GatewayConfigValidator().validateBase(withoutSource)
+        }
+        assertTrue(missingSourceError.message.orEmpty().contains("allowedRedirectHosts requires sourceUrl"))
+
+        val invalidHost = valid.copy(
+            plugins = PluginsConfig(
+                artifacts = listOf(
+                    valid.plugins.artifacts.single().copy(
+                        allowedRedirectHosts = setOf("https://release-assets.githubusercontent.com"),
+                    ),
+                ),
+            ),
+        )
+        val invalidHostError = assertFailsWith<ConfigurationException> {
+            GatewayConfigValidator().validateBase(invalidHost)
+        }
+        assertTrue(invalidHostError.message.orEmpty().contains("allowed redirect host"))
+    }
+
+    @Test
+    fun `loads immutable secret referenced basic authentication for a plugin artifact`() {
+        val path = createTempFile(suffix = ".yaml")
+        path.writeText(
+            """
+            version: 1
+            service:
+              name: authenticated-plugin-test
+            plugins:
+              artifacts:
+                - id: private-plugin
+                  file: private-plugin-1.0.0.jar
+                  sha256: ${"0".repeat(64)}
+                  sourceUrl: https://packages.example.test/private-plugin-1.0.0.jar
+                  basicAuth:
+                    username: package-reader
+                    passwordRef: env://PACKAGE_TOKEN
+            """.trimIndent(),
+        )
+
+        val artifact = GatewayConfigLoader(emptyMap()).load(path).plugins.artifacts.single()
+
+        assertEquals(
+            PluginArtifactBasicAuthConfig(
+                username = "package-reader",
+                passwordRef = "env://PACKAGE_TOKEN",
+            ),
+            artifact.basicAuth,
+        )
+        Files.deleteIfExists(path)
+    }
+
+    @Test
+    fun `validates plugin artifact basic authentication independently of secret resolution`() {
+        val validArtifact = PluginArtifactConfig(
+            id = "private-plugin",
+            file = "private-plugin.jar",
+            sha256 = "0".repeat(64),
+            sourceUrl = "https://packages.example.test/private-plugin.jar",
+            basicAuth = PluginArtifactBasicAuthConfig(
+                username = "package-reader",
+                passwordRef = "env://PACKAGE_TOKEN",
+            ),
+        )
+        GatewayConfigValidator().validateBase(
+            GatewayConfig(
+                version = 1,
+                service = ServiceConfig("test"),
+                plugins = PluginsConfig(artifacts = listOf(validArtifact)),
+            ),
+        )
+
+        val invalidArtifacts = listOf(
+            validArtifact.copy(sourceUrl = null),
+            validArtifact.copy(
+                basicAuth = validArtifact.basicAuth?.copy(username = ""),
+            ),
+            validArtifact.copy(
+                basicAuth = validArtifact.basicAuth?.copy(username = "package:reader"),
+            ),
+            validArtifact.copy(
+                basicAuth = validArtifact.basicAuth?.copy(username = "package\nreader"),
+            ),
+            validArtifact.copy(
+                basicAuth = validArtifact.basicAuth?.copy(passwordRef = " \t"),
+            ),
+            validArtifact.copy(
+                basicAuth = validArtifact.basicAuth?.copy(passwordRef = "env://PACKAGE\rTOKEN"),
+            ),
+        )
+
+        invalidArtifacts.forEach { artifact ->
+            assertFailsWith<ConfigurationException> {
+                GatewayConfigValidator().validateBase(
+                    GatewayConfig(
+                        version = 1,
+                        service = ServiceConfig("test"),
+                        plugins = PluginsConfig(artifacts = listOf(artifact)),
+                    ),
+                )
+            }
+        }
+
+        val withoutSourceError = assertFailsWith<ConfigurationException> {
+            GatewayConfigValidator().validateBase(
+                GatewayConfig(
+                    version = 1,
+                    service = ServiceConfig("test"),
+                    plugins = PluginsConfig(artifacts = listOf(invalidArtifacts.first())),
+                ),
+            )
+        }
+        assertTrue(withoutSourceError.message.orEmpty().contains("basicAuth requires sourceUrl"))
     }
 
     @Test
@@ -322,6 +504,81 @@ class GatewayConfigLoaderTest {
         }
 
         assertTrue(error.message.orEmpty().contains("absolute http(s) URL"))
+    }
+
+    @Test
+    fun `loads and validates route rate-limit policies`() {
+        val file = createTempFile(suffix = ".yaml")
+        file.writeText(
+            """
+            version: 1
+            service:
+              name: rate-limit-test
+            management:
+              hosts: [localhost]
+            rateLimit:
+              providers:
+                redis-limiter:
+                  type: redis-limit
+            routes:
+              - id: login-route
+                match:
+                  hosts: [api.local]
+                  pathPrefix: /login
+                  methods: [POST]
+                upstream:
+                  url: http://upstream.local
+                policies:
+                  auth: anonymous
+                  rateLimits:
+                    - provider: redis-limiter
+                      policyId: login-ip
+                      subject: client-address
+                      limit: 5
+                      windowSeconds: 10
+                      onUnavailable: allow
+            """.trimIndent(),
+        )
+
+        val loaded = GatewayConfigLoader(emptyMap()).load(file)
+        val policy = loaded.routes.single().policies.rateLimits.single()
+
+        assertEquals("redis-limiter", policy.provider)
+        assertEquals(RouteRateLimitSubject.CLIENT_ADDRESS, policy.subject)
+        assertEquals(RouteRateLimitUnavailableAction.ALLOW, policy.onUnavailable)
+    }
+
+    @Test
+    fun `rejects unsafe route rate-limit policy configuration`() {
+        val invalid = GatewayConfig(
+            version = 1,
+            service = ServiceConfig("test"),
+            routes = listOf(
+                route(id = "public-api", auth = "anonymous").copy(
+                    policies = RoutePoliciesConfig(
+                        auth = "anonymous",
+                        rateLimits = listOf(
+                            RouteRateLimitPolicyConfig(
+                                provider = "missing",
+                                policyId = "login-ip",
+                                subject = RouteRateLimitSubject.IDENTITY_SUBJECT,
+                                limit = 0,
+                                windowSeconds = 0,
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        val error = assertFailsWith<ConfigurationException> {
+            GatewayConfigValidator().validateBase(invalid)
+        }
+
+        assertTrue(error.message.orEmpty().contains("references unknown provider 'missing'"))
+        assertTrue(error.message.orEmpty().contains("limit must be between"))
+        assertTrue(error.message.orEmpty().contains("windowSeconds must be between"))
+        assertTrue(error.message.orEmpty().contains("requires authenticated identity"))
     }
 
     private fun route(id: String, auth: String) = RouteConfig(

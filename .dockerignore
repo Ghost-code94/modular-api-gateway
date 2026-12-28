@@ -9,3 +9,4 @@
 gateway.local.yaml
 *.local.yaml
 docs
+examples/redis-data/plugins

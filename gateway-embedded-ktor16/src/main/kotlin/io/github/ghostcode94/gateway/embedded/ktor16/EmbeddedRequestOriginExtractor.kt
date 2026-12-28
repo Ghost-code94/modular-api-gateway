@@ -2,7 +2,7 @@ package io.github.ghostcode94.gateway.embedded.ktor16
 
 import io.github.ghostcode94.gateway.config.HostNormalizer
 import io.github.ghostcode94.gateway.config.NormalizedAuthority
-import io.ktor.application.ApplicationCall
+import io.ktor.server.application.ApplicationCall
 import io.ktor.http.HttpHeaders
 
 data class EmbeddedTrustedRequestOrigin(

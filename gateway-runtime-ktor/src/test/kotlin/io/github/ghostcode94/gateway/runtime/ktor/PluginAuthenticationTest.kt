@@ -22,6 +22,13 @@ import io.github.ghostcode94.gateway.spi.HealthStatus
 import io.github.ghostcode94.gateway.spi.Identity
 import io.github.ghostcode94.gateway.spi.PluginDescriptor
 import io.github.ghostcode94.gateway.spi.SecretResolver
+import io.github.ghostcode94.gateway.spi.SessionClearRequest
+import io.github.ghostcode94.gateway.spi.SessionClearResult
+import io.github.ghostcode94.gateway.spi.SessionIssueRequest
+import io.github.ghostcode94.gateway.spi.SessionIssueResult
+import io.github.ghostcode94.gateway.spi.SessionOperations
+import io.github.ghostcode94.gateway.spi.SessionSubjectRevocationRequest
+import io.github.ghostcode94.gateway.spi.SessionSubjectRevocationResult
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -80,6 +87,14 @@ class PluginAuthenticationTest {
             val missing = client.get("/api") { header(HttpHeaders.Host, HOST) }
             assertEquals(HttpStatusCode.Unauthorized, missing.status)
             assertNull(missing.headers[HttpHeaders.WWWAuthenticate])
+            assertNull(missing.headers[HttpHeaders.SetCookie])
+
+            val invalid = client.get("/api") {
+                header(HttpHeaders.Host, HOST)
+                header(HttpHeaders.Cookie, "edge_token=stale")
+            }
+            assertEquals(HttpStatusCode.Unauthorized, invalid.status)
+            assertEquals("edge_token=; Path=/; Max-Age=0", invalid.headers[HttpHeaders.SetCookie])
 
             val forbidden = client.post("/api") {
                 header(HttpHeaders.Host, HOST)
@@ -263,6 +278,7 @@ class PluginAuthenticationTest {
                         },
                         challenge = null,
                         credentialDisposition = CredentialDisposition(stripCookies = setOf(cookieName)),
+                        sessionOperations = TestSessionOperations(cookieName),
                         closeable = AutoCloseable { bindingCloses.incrementAndGet() },
                     )
                 }
@@ -276,6 +292,21 @@ class PluginAuthenticationTest {
         override fun close() {
             closes.incrementAndGet()
         }
+    }
+
+    private class TestSessionOperations(private val cookieName: String) : SessionOperations {
+        override suspend fun issue(request: SessionIssueRequest): SessionIssueResult =
+            SessionIssueResult.Unavailable("not_used")
+
+        override suspend fun clear(request: SessionClearRequest): SessionClearResult =
+            SessionClearResult.Missing(expireCookies())
+
+        override suspend fun revokeSubject(
+            request: SessionSubjectRevocationRequest,
+        ): SessionSubjectRevocationResult = SessionSubjectRevocationResult.Revoked
+
+        override fun expireCookies(): List<String> =
+            listOf("$cookieName=; Path=/; Max-Age=0")
     }
 
     private class LifecyclePlugin(
